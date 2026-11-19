@@ -75,9 +75,11 @@ import com.example.viewmodel.CatalogViewModel
 import com.example.viewmodel.SessionStatus
 import com.example.viewmodel.SessionViewModel
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.flow.flowOf
 
 private data class TopLevelDestination(
     val route: String,
@@ -95,23 +97,33 @@ private enum class UnauthView {
 }
 
 @Composable
-fun EduSangamApp(auth: FirebaseAuth = Firebase.auth) {
+fun EduSangamApp(auth: FirebaseAuth? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val deviceIdentity = remember(context) { DeviceSecurityManager.resolveDeviceIdentity(context) }
+    val resolvedAuth = remember(auth, context) {
+        auth ?: runCatching {
+            if (FirebaseApp.getApps(context).isNotEmpty()) Firebase.auth else null
+        }.getOrNull()
+    }
 
     var splashDone by remember { mutableStateOf(false) }
     var unauthView by remember { mutableStateOf(UnauthView.LOGIN) }
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val currentUserFlow = remember(resolvedAuth) {
+        resolvedAuth?.authStateFlow() ?: flowOf(null)
+    }
+    val currentUser by currentUserFlow.collectAsStateWithLifecycle(initialValue = resolvedAuth?.currentUser)
 
     // Attempt silent Google auto-sign-in once during Splash
-    LaunchedEffect(Unit) {
-        AuthManager.attemptAutoSignIn(
-            context = context,
-            onAuthSuccess = {},
-            onUnauthenticated = {},
-            scope = scope
-        )
+    LaunchedEffect(resolvedAuth) {
+        if (resolvedAuth != null) {
+            AuthManager.attemptAutoSignIn(
+                context = context,
+                onAuthSuccess = {},
+                onUnauthenticated = {},
+                scope = scope
+            )
+        }
     }
 
     if (!splashDone) {

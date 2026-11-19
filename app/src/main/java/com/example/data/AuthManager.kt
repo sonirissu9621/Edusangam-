@@ -9,12 +9,12 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
-import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
@@ -46,6 +46,12 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 
 object AuthManager {
 
+    private fun resolveWebClientId(context: Context): String? {
+        val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+        if (resId == 0) return null
+        return runCatching { context.getString(resId) }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+
     /**
      * Silent auto sign-in on app startup using a single GetGoogleIdOption request.
      */
@@ -55,13 +61,15 @@ object AuthManager {
         onUnauthenticated: () -> Unit,
         scope: CoroutineScope
     ) {
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            onUnauthenticated()
+            return
+        }
         if (Firebase.auth.currentUser != null) {
             onAuthSuccess()
             return
         }
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
+        val clientId = resolveWebClientId(context) ?: run {
             onUnauthenticated()
             return
         }
@@ -107,9 +115,11 @@ object AuthManager {
         onAuthError: (String) -> Unit,
         onAuthCancelled: () -> Unit
     ) {
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            onAuthError("Firebase config (google-services.json) is not bundled in this APK build. Use Guest mode to preview or add google-services.json to enable Google Sign-In.")
+            return
+        }
+        val clientId = resolveWebClientId(context) ?: run {
             onAuthError("Google Sign-In configuration missing: default_web_client_id not found.")
             return
         }
@@ -162,7 +172,9 @@ object AuthManager {
                 } catch (e: Exception) {
                     Log.w(AUTH_TAG, "Failed to clear credential state: ${e.message}")
                 } finally {
-                    Firebase.auth.signOut()
+                    if (FirebaseApp.getApps(context).isNotEmpty()) {
+                        Firebase.auth.signOut()
+                    }
                     onSignOutComplete()
                 }
             }
