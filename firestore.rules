@@ -1,0 +1,521 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL SECURITY PRIMITIVES ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedSuperAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email == 'rishabhsoni962@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedSuperAdmin() ||
+        (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'userId', 'email', 'fullName', 'role', 'accountStatus',
+          'registeredDeviceId', 'registeredDeviceName', 'activeSessionId',
+          'deviceResetCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'email', 'fullName', 'phone', 'programmePref', 'role',
+          'accountStatus', 'registeredDeviceId', 'registeredDeviceName',
+          'activeSessionId', 'deviceResetCount', 'createdAt', 'updatedAt', 'lastLoginAt'
+        ]) &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+        isOptionalString(data, 'phone', 30) &&
+        isOptionalString(data, 'programmePref', 60) &&
+        data.role in ['student', 'super_admin'] &&
+        data.accountStatus in ['active', 'suspended'] &&
+        data.registeredDeviceId is string && data.registeredDeviceId.size() <= 128 &&
+        data.registeredDeviceName is string && data.registeredDeviceName.size() <= 120 &&
+        data.activeSessionId is string && data.activeSessionId.size() <= 128 &&
+        data.deviceResetCount is int && data.deviceResetCount >= 0 && data.deviceResetCount <= 1000 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt) &&
+        (!('lastLoginAt' in data) || data.lastLoginAt == null || isValidTimestamp(data.lastLoginAt));
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['email', 'displayName', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'displayName', 'grantedBy', 'createdAt']) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidUniversity(data) {
+      return data.keys().hasAll(['name', 'location', 'active', 'comingSoon', 'visible', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'location', 'description', 'active', 'comingSoon', 'visible', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 160 &&
+        data.location is string && data.location.size() >= 2 && data.location.size() <= 160 &&
+        isOptionalString(data, 'description', 600) &&
+        data.active is bool &&
+        data.comingSoon is bool &&
+        data.visible is bool &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProgramme(data) {
+      return data.keys().hasAll(['universityId', 'name', 'shortCode', 'active', 'comingSoon', 'visible', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['universityId', 'name', 'shortCode', 'description', 'active', 'comingSoon', 'visible', 'sortOrder', 'createdAt', 'updatedAt']) &&
+        isValidId(data.universityId) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 160 &&
+        data.shortCode is string && data.shortCode.size() >= 1 && data.shortCode.size() <= 24 &&
+        isOptionalString(data, 'description', 600) &&
+        data.active is bool &&
+        data.comingSoon is bool &&
+        data.visible is bool &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAcademicYear(data) {
+      return data.keys().hasAll(['universityId', 'programmeId', 'name', 'yearNumber', 'visible', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['universityId', 'programmeId', 'name', 'yearNumber', 'visible', 'createdAt', 'updatedAt']) &&
+        isValidId(data.universityId) &&
+        isValidId(data.programmeId) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+        data.yearNumber is int && data.yearNumber >= 1 && data.yearNumber <= 10 &&
+        data.visible is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSemester(data) {
+      return data.keys().hasAll(['universityId', 'programmeId', 'academicYearId', 'name', 'semesterNumber', 'visible', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['universityId', 'programmeId', 'academicYearId', 'name', 'semesterNumber', 'visible', 'createdAt', 'updatedAt']) &&
+        isValidId(data.universityId) &&
+        isValidId(data.programmeId) &&
+        isValidId(data.academicYearId) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+        data.semesterNumber is int && data.semesterNumber >= 1 && data.semesterNumber <= 20 &&
+        data.visible is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSubject(data) {
+      return data.keys().hasAll(['universityId', 'programmeId', 'academicYearId', 'semesterId', 'name', 'visible', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['universityId', 'programmeId', 'academicYearId', 'semesterId', 'name', 'subjectCode', 'description', 'visible', 'createdAt', 'updatedAt']) &&
+        isValidId(data.universityId) &&
+        isValidId(data.programmeId) &&
+        isValidId(data.academicYearId) &&
+        isValidId(data.semesterId) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 160 &&
+        isOptionalString(data, 'subjectCode', 40) &&
+        isOptionalString(data, 'description', 600) &&
+        data.visible is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStudyMaterial(data) {
+      return data.keys().hasAll([
+          'universityId', 'programmeId', 'academicYearId', 'semesterId', 'subjectId',
+          'title', 'priceInr', 'pageCount', 'fileSizeBytes', 'chunkCount',
+          'sha256Checksum', 'published', 'uploadedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'universityId', 'programmeId', 'academicYearId', 'semesterId', 'subjectId',
+          'title', 'description', 'priceInr', 'pageCount', 'fileSizeBytes', 'chunkCount',
+          'sha256Checksum', 'published', 'uploadedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.universityId) &&
+        isValidId(data.programmeId) &&
+        isValidId(data.academicYearId) &&
+        isValidId(data.semesterId) &&
+        isValidId(data.subjectId) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 200 &&
+        isOptionalString(data, 'description', 1000) &&
+        data.priceInr is int && data.priceInr >= 1 && data.priceInr <= 100000 &&
+        data.pageCount is int && data.pageCount >= 1 && data.pageCount <= 5000 &&
+        data.fileSizeBytes is int && data.fileSizeBytes >= 1 && data.fileSizeBytes <= 52428800 &&
+        data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 120 &&
+        data.sha256Checksum is string && data.sha256Checksum.size() >= 16 && data.sha256Checksum.size() <= 128 &&
+        data.published is bool &&
+        data.uploadedBy is string && data.uploadedBy.size() >= 1 && data.uploadedBy.size() <= 128 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPdfChunk(data) {
+      return data.keys().hasAll(['materialId', 'chunkIndex', 'payloadBase64', 'updatedAt']) &&
+        data.keys().hasOnly(['materialId', 'chunkIndex', 'payloadBase64', 'updatedAt']) &&
+        isValidId(data.materialId) &&
+        data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex <= 120 &&
+        data.payloadBase64 is string && data.payloadBase64.size() >= 1 && data.payloadBase64.size() <= 800000 &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPurchase(data) {
+      return data.keys().hasAll([
+          'userId', 'materialId', 'materialTitle', 'transactionId',
+          'amountInr', 'status', 'verifiedBy', 'purchasedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'materialId', 'materialTitle', 'subjectName', 'programmeName',
+          'transactionId', 'amountInr', 'status', 'verifiedBy', 'purchasedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        isValidId(data.materialId) &&
+        data.materialTitle is string && data.materialTitle.size() >= 1 && data.materialTitle.size() <= 200 &&
+        isOptionalString(data, 'subjectName', 160) &&
+        isOptionalString(data, 'programmeName', 160) &&
+        data.transactionId is string && data.transactionId.size() >= 4 && data.transactionId.size() <= 128 &&
+        data.amountInr is int && data.amountInr >= 1 && data.amountInr <= 100000 &&
+        data.status in ['VERIFIED', 'REVOKED'] &&
+        data.verifiedBy is string && data.verifiedBy.size() >= 1 && data.verifiedBy.size() <= 128 &&
+        isValidTimestamp(data.purchasedAt);
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll([
+          'userId', 'userEmail', 'materialId', 'materialTitle',
+          'amountInr', 'currency', 'gatewayProvider', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'userEmail', 'materialId', 'materialTitle', 'subjectName', 'programmeName',
+          'amountInr', 'currency', 'gatewayProvider', 'gatewayReference', 'status', 'failureReason',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 200 &&
+        isValidId(data.materialId) &&
+        data.materialTitle is string && data.materialTitle.size() >= 1 && data.materialTitle.size() <= 200 &&
+        isOptionalString(data, 'subjectName', 160) &&
+        isOptionalString(data, 'programmeName', 160) &&
+        data.amountInr is int && data.amountInr >= 1 && data.amountInr <= 100000 &&
+        data.currency is string && data.currency.size() >= 2 && data.currency.size() <= 10 &&
+        data.gatewayProvider is string && data.gatewayProvider.size() >= 1 && data.gatewayProvider.size() <= 80 &&
+        isOptionalString(data, 'gatewayReference', 160) &&
+        data.status in ['PENDING', 'VERIFICATION_SUBMITTED', 'VERIFIED', 'FAILED', 'CANCELLED'] &&
+        isOptionalString(data, 'failureReason', 400) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidGatewayConfig(data) {
+      return data.keys().hasAll(['providerName', 'merchantName', 'currency', 'enabled', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'providerName', 'merchantName', 'publicKeyId', 'orderCreationUrl',
+          'verificationApiUrl', 'upiMerchantHandle', 'qrImageBase64', 'paymentInstructions',
+          'currency', 'enabled', 'updatedAt'
+        ]) &&
+        data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 80 &&
+        data.merchantName is string && data.merchantName.size() >= 1 && data.merchantName.size() <= 120 &&
+        isOptionalString(data, 'publicKeyId', 160) &&
+        isOptionalString(data, 'orderCreationUrl', 400) &&
+        isOptionalString(data, 'verificationApiUrl', 400) &&
+        isOptionalString(data, 'upiMerchantHandle', 120) &&
+        isOptionalString(data, 'qrImageBase64', 350000) &&
+        isOptionalString(data, 'paymentInstructions', 400) &&
+        data.currency is string && data.currency.size() >= 2 && data.currency.size() <= 10 &&
+        data.enabled is bool &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDeviceResetRequest(data) {
+      return data.keys().hasAll([
+          'userId', 'userEmail', 'requestedDeviceId', 'requestedDeviceName',
+          'reason', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'userEmail', 'currentDeviceId', 'requestedDeviceId', 'requestedDeviceName',
+          'reason', 'status', 'reviewedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 200 &&
+        isOptionalString(data, 'currentDeviceId', 128) &&
+        data.requestedDeviceId is string && data.requestedDeviceId.size() >= 1 && data.requestedDeviceId.size() <= 128 &&
+        data.requestedDeviceName is string && data.requestedDeviceName.size() >= 1 && data.requestedDeviceName.size() <= 120 &&
+        data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 400 &&
+        data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+        isOptionalString(data, 'reviewedBy', 128) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSecurityLog(data) {
+      return data.keys().hasAll(['userId', 'userEmail', 'eventType', 'deviceId', 'deviceName', 'details', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'userEmail', 'eventType', 'deviceId', 'deviceName', 'details', 'createdAt']) &&
+        isValidId(data.userId) &&
+        data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 200 &&
+        data.eventType in [
+          'DEVICE_BOUND', 'LOGIN_VERIFIED', 'DEVICE_MISMATCH_DENIED',
+          'DEVICE_RESET_REQUESTED', 'DEVICE_RESET_AUTHORIZED',
+          'PAYMENT_VERIFIED', 'PDF_UPLOADED', 'ADMIN_ROLE_CHANGED'
+        ] &&
+        data.deviceId is string && data.deviceId.size() <= 128 &&
+        data.deviceName is string && data.deviceName.size() <= 120 &&
+        data.details is string && data.details.size() >= 1 && data.details.size() <= 500 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    // --- USERS & INDIVIDUAL PURCHASES ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      // Users register themselves ONLY as 'student' & 'active', never self-elevating to super_admin
+      allow create: if isSignedIn() && isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        isOwner(userId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().accountStatus == 'active' &&
+        incoming().deviceResetCount == 0 &&
+        (incoming().role == 'student' || (incoming().role == 'super_admin' && isAdmin()));
+
+      // Action-based update: normal users can edit profile/session or bind device ONLY when reset (registeredDeviceId == '')
+      // Normal users can NEVER overwrite an already-registered device or escalate role/accountStatus
+      allow update: if isSignedIn() && isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            existing().accountStatus == 'active' &&
+            incoming().role == existing().role &&
+            incoming().accountStatus == existing().accountStatus &&
+            incoming().deviceResetCount == existing().deviceResetCount &&
+            (
+              // Action 1: Profile & session update without changing registeredDeviceId
+              (
+                incoming().registeredDeviceId == existing().registeredDeviceId &&
+                incoming().registeredDeviceName == existing().registeredDeviceName &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'fullName', 'phone', 'programmePref', 'activeSessionId', 'lastLoginAt', 'updatedAt'
+                ])
+              ) ||
+              // Action 2: Re-bind device ONLY after Super Admin authorized a device reset (existing registeredDeviceId is empty)
+              (
+                existing().registeredDeviceId == '' &&
+                incoming().registeredDeviceId.size() >= 8 &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'registeredDeviceId', 'registeredDeviceName', 'activeSessionId', 'lastLoginAt', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+
+      // Individual verified PDF entitlements — written ONLY by Super Admin or verified backend
+      match /purchases/{materialId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(materialId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow create: if isAdmin() && isValidId(userId) && isValidId(materialId) &&
+          isValidPurchase(incoming()) &&
+          incoming().userId == userId &&
+          incoming().materialId == materialId;
+        allow update: if isAdmin() && isValidId(userId) && isValidId(materialId) &&
+          isValidPurchase(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().materialId == existing().materialId &&
+          incoming().purchasedAt == existing().purchasedAt;
+        allow delete: if isAdmin() && isValidId(userId) && isValidId(materialId);
+      }
+    }
+
+    // --- ADMIN REGISTRY (SUPER ADMIN ONLY) ---
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(adminUid) && isValidAdminRecord(incoming());
+      allow delete: if isAdmin() && isValidId(adminUid);
+    }
+
+    // --- ACADEMIC CATALOG (ADMIN-CONTROLLED CMS) ---
+    match /universities/{universityId} {
+      allow get: if isSignedIn() && isValidId(universityId) && (existing().visible == true || isAdmin());
+      allow list: if isSignedIn() && (resource.data.visible == true || isAdmin());
+      allow create: if isAdmin() && isValidId(universityId) && isValidUniversity(incoming());
+      allow update: if isAdmin() && isValidId(universityId) && isValidUniversity(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(universityId);
+    }
+
+    match /programmes/{programmeId} {
+      allow get: if isSignedIn() && isValidId(programmeId) && (existing().visible == true || isAdmin());
+      allow list: if isSignedIn() && (resource.data.visible == true || isAdmin());
+      allow create: if isAdmin() && isValidId(programmeId) && isValidProgramme(incoming()) &&
+        exists(/databases/$(database)/documents/universities/$(incoming().universityId));
+      allow update: if isAdmin() && isValidId(programmeId) && isValidProgramme(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(programmeId);
+    }
+
+    match /academic_years/{yearId} {
+      allow get: if isSignedIn() && isValidId(yearId) && (existing().visible == true || isAdmin());
+      allow list: if isSignedIn() && (resource.data.visible == true || isAdmin());
+      allow create: if isAdmin() && isValidId(yearId) && isValidAcademicYear(incoming()) &&
+        exists(/databases/$(database)/documents/programmes/$(incoming().programmeId));
+      allow update: if isAdmin() && isValidId(yearId) && isValidAcademicYear(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(yearId);
+    }
+
+    match /semesters/{semesterId} {
+      allow get: if isSignedIn() && isValidId(semesterId) && (existing().visible == true || isAdmin());
+      allow list: if isSignedIn() && (resource.data.visible == true || isAdmin());
+      allow create: if isAdmin() && isValidId(semesterId) && isValidSemester(incoming()) &&
+        exists(/databases/$(database)/documents/academic_years/$(incoming().academicYearId));
+      allow update: if isAdmin() && isValidId(semesterId) && isValidSemester(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(semesterId);
+    }
+
+    match /subjects/{subjectId} {
+      allow get: if isSignedIn() && isValidId(subjectId) && (existing().visible == true || isAdmin());
+      allow list: if isSignedIn() && (resource.data.visible == true || isAdmin());
+      allow create: if isAdmin() && isValidId(subjectId) && isValidSubject(incoming()) &&
+        exists(/databases/$(database)/documents/semesters/$(incoming().semesterId));
+      allow update: if isAdmin() && isValidId(subjectId) && isValidSubject(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(subjectId);
+    }
+
+    match /study_materials/{materialId} {
+      allow get: if isSignedIn() && isValidId(materialId) && (existing().published == true || isAdmin());
+      allow list: if isSignedIn() && (resource.data.published == true || isAdmin());
+      allow create: if isAdmin() && isValidId(materialId) && isValidStudyMaterial(incoming()) &&
+        exists(/databases/$(database)/documents/subjects/$(incoming().subjectId));
+      allow update: if isAdmin() && isValidId(materialId) && isValidStudyMaterial(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(materialId);
+    }
+
+    // --- PRIVATE PDF VAULT (GATED PER INDIVIDUAL VERIFIED PURCHASE) ---
+    match /pdf_vault/{materialId}/chunks/{chunkId} {
+      allow get: if isSignedIn() && isValidId(materialId) && isValidId(chunkId) && (
+        isAdmin() ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(materialId)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(materialId)).data.status == 'VERIFIED'
+        )
+      );
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(materialId) && isValidId(chunkId) &&
+        isValidPdfChunk(incoming()) &&
+        incoming().materialId == materialId;
+      allow delete: if isAdmin() && isValidId(materialId) && isValidId(chunkId);
+    }
+
+    // --- TRANSACTIONS & PAYMENTS ---
+    match /transactions/{transactionId} {
+      allow get: if isSignedIn() && isValidId(transactionId) &&
+        (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.userId == request.auth.uid || isAdmin());
+
+      // Students can initiate PENDING order for an existing published study material (never VERIFIED)
+      allow create: if isSignedIn() && isValidId(transactionId) &&
+        isValidTransaction(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'PENDING' &&
+        exists(/databases/$(database)/documents/study_materials/$(incoming().materialId));
+
+      // Action-based update: Students can only submit gateway reference or cancel while PENDING;
+      // Terminal states (VERIFIED, FAILED, CANCELLED) are locked for non-admins. Only Super Admin can mark VERIFIED/FAILED.
+      allow update: if isSignedIn() && isValidId(transactionId) &&
+        isValidTransaction(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().materialId == existing().materialId &&
+        incoming().amountInr == existing().amountInr &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          (
+            existing().userId == request.auth.uid &&
+            existing().status == 'PENDING' &&
+            incoming().status in ['VERIFICATION_SUBMITTED', 'CANCELLED'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'gatewayReference', 'failureReason', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(transactionId);
+    }
+
+    // --- PUBLIC PAYMENT GATEWAY CONFIG (ADMIN WRITE ONLY) ---
+    match /app_config/{configId} {
+      allow get: if isSignedIn() && isValidId(configId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(configId) && isValidGatewayConfig(incoming());
+      allow delete: if isAdmin() && isValidId(configId);
+    }
+
+    // --- DEVICE RESET REQUESTS ---
+    match /device_reset_requests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) &&
+        (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(requestId) &&
+        isValidDeviceResetRequest(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'PENDING';
+      allow update: if isAdmin() && isValidId(requestId) &&
+        isValidDeviceResetRequest(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(requestId);
+    }
+
+    // --- IMMUTABLE SECURITY & AUDIT LOGS ---
+    match /security_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) &&
+        (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(logId) &&
+        isValidSecurityLog(incoming()) &&
+        (incoming().userId == request.auth.uid || isAdmin());
+      allow update, delete: if false;
+    }
+  }
+}

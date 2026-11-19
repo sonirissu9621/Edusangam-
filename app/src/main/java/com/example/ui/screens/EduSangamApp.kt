@@ -1,0 +1,963 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LibraryBooks
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.R
+import com.example.data.AuthManager
+import com.example.data.DeviceIdentity
+import com.example.data.DeviceSecurityManager
+import com.example.data.EduSangamRepository
+import com.example.data.authStateFlow
+import com.example.model.AccessLevel
+import com.example.model.EduSangamConstants
+import com.example.model.PaymentGatewayConfig
+import com.example.model.UiState
+import com.example.model.UserProfile
+import com.example.ui.components.DeviceMismatchGuardScreen
+import com.example.ui.components.EmptyAcademicState
+import com.example.ui.components.LoadingScreenBox
+import com.example.ui.navigation.Routes
+import com.example.ui.theme.BlueBorderSoft
+import com.example.ui.theme.BlueCanvasWhite
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.RoyalBlueDeep
+import com.example.ui.theme.RoyalBluePrimary
+import com.example.ui.theme.SkyBlueLight
+import com.example.ui.theme.SlateTextSecondary
+import com.example.viewmodel.AdminViewModel
+import com.example.viewmodel.CatalogViewModel
+import com.example.viewmodel.SessionStatus
+import com.example.viewmodel.SessionViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+
+private data class TopLevelDestination(
+    val route: String,
+    val label: String,
+    val icon: ImageVector,
+    val tag: String
+)
+
+private enum class UnauthView {
+    LOGIN,
+    REGISTRATION,
+    FORGOT_PASSWORD,
+    SUPER_ADMIN_LOGIN,
+    GUEST_APP
+}
+
+@Composable
+fun EduSangamApp(auth: FirebaseAuth = Firebase.auth) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val deviceIdentity = remember(context) { DeviceSecurityManager.resolveDeviceIdentity(context) }
+
+    var splashDone by remember { mutableStateOf(false) }
+    var unauthView by remember { mutableStateOf(UnauthView.LOGIN) }
+    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+
+    // Attempt silent Google auto-sign-in once during Splash
+    LaunchedEffect(Unit) {
+        AuthManager.attemptAutoSignIn(
+            context = context,
+            onAuthSuccess = {},
+            onUnauthenticated = {},
+            scope = scope
+        )
+    }
+
+    if (!splashDone) {
+        SplashScreen(onFinished = { splashDone = true })
+        return
+    }
+
+    val user = currentUser
+    if (user == null) {
+        // Unauthenticated flow — ZERO Firestore listeners instantiated here!
+        when (unauthView) {
+            UnauthView.LOGIN -> LoginScreen(
+                onAuthSuccess = {},
+                onContinueAsGuest = { unauthView = UnauthView.GUEST_APP },
+                onNavigateToRegistration = { unauthView = UnauthView.REGISTRATION },
+                onNavigateToForgotPassword = { unauthView = UnauthView.FORGOT_PASSWORD },
+                onNavigateToSuperAdminLogin = { unauthView = UnauthView.SUPER_ADMIN_LOGIN }
+            )
+
+            UnauthView.REGISTRATION -> RegistrationScreen(
+                isAlreadySignedInWithGoogle = false,
+                deviceDisplayName = deviceIdentity.deviceDisplayName,
+                onGoogleSignUpSuccess = {},
+                onBack = { unauthView = UnauthView.LOGIN }
+            )
+
+            UnauthView.FORGOT_PASSWORD -> ForgotPasswordScreen(
+                onBack = { unauthView = UnauthView.LOGIN }
+            )
+
+            UnauthView.SUPER_ADMIN_LOGIN -> SuperAdminLoginScreen(
+                isSignedIn = false,
+                isSuperAdmin = false,
+                currentEmail = null,
+                onAuthSuccess = {},
+                onOpenAdminDashboard = {},
+                onSignOut = {},
+                onBack = { unauthView = UnauthView.LOGIN }
+            )
+
+            UnauthView.GUEST_APP -> GuestExplorerShell(
+                deviceIdentity = deviceIdentity,
+                onRequestSignIn = { unauthView = UnauthView.LOGIN }
+            )
+        }
+    } else {
+        // Authenticated session keyed strictly by UID so switching accounts cleanly resets all ViewModels & listeners
+        key(user.uid) {
+            AuthenticatedEduSangamShell(
+                userId = user.uid,
+                userEmail = user.email,
+                emailVerified = user.isEmailVerified,
+                deviceIdentity = deviceIdentity,
+                onSignedOut = { unauthView = UnauthView.LOGIN }
+            )
+        }
+    }
+}
+
+/**
+ * Guest Mode Shell: Lets prospective students explore University of Allahabad, BA/B.Sc. overview,
+ * Coming Soon universities/programmes, About, and Support with ZERO unauthenticated Firestore queries.
+ */
+@Composable
+private fun GuestExplorerShell(
+    deviceIdentity: DeviceIdentity,
+    onRequestSignIn: () -> Unit
+) {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
+
+    val destinations = remember {
+        listOf(
+            TopLevelDestination(Routes.HOME, "Home", Icons.Default.Home, "nav_home"),
+            TopLevelDestination(Routes.UNIVERSITY_UOA, "Explore", Icons.Default.AccountBalance, "nav_explore"),
+            TopLevelDestination(Routes.MY_LIBRARY, "Library", Icons.Default.LibraryBooks, "nav_library"),
+            TopLevelDestination(Routes.MY_PROFILE, "Profile", Icons.Default.Person, "nav_profile")
+        )
+    }
+
+    AdaptiveShellScaffold(
+        destinations = destinations,
+        currentRoute = currentRoute,
+        onNavigateTab = { route ->
+            navController.navigate(route) {
+                popUpTo(Routes.HOME) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    ) { contentPadding ->
+        NavHost(
+            navController = navController,
+            startDestination = Routes.HOME,
+            modifier = Modifier.padding(contentPadding)
+        ) {
+            composable(Routes.HOME) {
+                HomeDashboardScreen(
+                    accessLevel = AccessLevel.GUEST,
+                    userName = null,
+                    purchases = emptyList(),
+                    materialsCount = 0,
+                    onOpenUniversityOfAllahabad = { navController.navigate(Routes.UNIVERSITY_UOA) },
+                    onOpenBaProgramme = { navController.navigate(Routes.PROGRAMME_BA) },
+                    onOpenBscProgramme = { navController.navigate(Routes.PROGRAMME_BSC) },
+                    onOpenMyLibrary = { navController.navigate(Routes.MY_LIBRARY) },
+                    onOpenComingSoon = { navController.navigate(Routes.COMING_SOON) },
+                    onOpenAbout = { navController.navigate(Routes.ABOUT) },
+                    onOpenSupport = { navController.navigate(Routes.CONTACT_SUPPORT) },
+                    onOpenSignIn = onRequestSignIn,
+                    onOpenSuperAdmin = onRequestSignIn
+                )
+            }
+            composable(Routes.UNIVERSITY_UOA) {
+                UniversityOfAllahabadScreen(
+                    programmes = emptyList(),
+                    onOpenProgramme = { prog ->
+                        if (prog.shortCode.equals("BA", true)) navController.navigate(Routes.PROGRAMME_BA)
+                        else navController.navigate(Routes.PROGRAMME_BSC)
+                    },
+                    onOpenBaDefault = { navController.navigate(Routes.PROGRAMME_BA) },
+                    onOpenBscDefault = { navController.navigate(Routes.PROGRAMME_BSC) },
+                    onOpenComingSoon = { navController.navigate(Routes.COMING_SOON) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable(Routes.PROGRAMME_BA) {
+                ProgrammeOverviewScreen(
+                    programmeId = EduSangamConstants.PROG_BA_ID,
+                    programmeTitle = "Bachelor of Arts (BA)",
+                    programmeCode = "BA",
+                    years = emptyList(),
+                    accessLevel = AccessLevel.GUEST,
+                    onSelectYear = {},
+                    onViewAllYears = {},
+                    onSignIn = onRequestSignIn,
+                    onOpenAdmin = onRequestSignIn,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable(Routes.PROGRAMME_BSC) {
+                ProgrammeOverviewScreen(
+                    programmeId = EduSangamConstants.PROG_BSC_ID,
+                    programmeTitle = "Bachelor of Science (B.Sc.)",
+                    programmeCode = "B.Sc.",
+                    years = emptyList(),
+                    accessLevel = AccessLevel.GUEST,
+                    onSelectYear = {},
+                    onViewAllYears = {},
+                    onSignIn = onRequestSignIn,
+                    onOpenAdmin = onRequestSignIn,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable(Routes.MY_LIBRARY) {
+                MyLibraryScreen(
+                    accessLevel = AccessLevel.GUEST,
+                    purchases = emptyList(),
+                    onReadPdf = {},
+                    onBrowseCatalog = { navController.navigate(Routes.UNIVERSITY_UOA) },
+                    onSignIn = onRequestSignIn
+                )
+            }
+            composable(Routes.MY_PROFILE) {
+                MyProfileScreen(
+                    accessLevel = AccessLevel.GUEST,
+                    profile = null,
+                    currentDeviceName = deviceIdentity.deviceDisplayName,
+                    isUpdating = false,
+                    feedbackMessage = null,
+                    onUpdateProfile = { _, _, _ -> },
+                    onOpenPurchases = onRequestSignIn,
+                    onOpenPaymentHistory = onRequestSignIn,
+                    onOpenAbout = { navController.navigate(Routes.ABOUT) },
+                    onOpenSupport = { navController.navigate(Routes.CONTACT_SUPPORT) },
+                    onOpenSuperAdmin = onRequestSignIn,
+                    onSignIn = onRequestSignIn,
+                    onSignOut = onRequestSignIn
+                )
+            }
+            composable(Routes.COMING_SOON) {
+                ComingSoonScreen(universities = emptyList(), programmes = emptyList(), onBack = { navController.popBackStack() })
+            }
+            composable(Routes.ABOUT) {
+                AboutEduSangamScreen(onBack = { navController.popBackStack() })
+            }
+            composable(Routes.CONTACT_SUPPORT) {
+                ContactSupportScreen(
+                    isSignedIn = false,
+                    currentDeviceId = deviceIdentity.deviceIdHash,
+                    isSubmitting = false,
+                    feedbackMessage = null,
+                    onSubmitDeviceResetRequest = {},
+                    onBack = { navController.popBackStack() }
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Authenticated Shell: Enforces single-device registration & continuous session validation
+ * before composing any catalog, checkout, reader, or Super Admin screens.
+ */
+@Composable
+private fun AuthenticatedEduSangamShell(
+    userId: String,
+    userEmail: String?,
+    emailVerified: Boolean,
+    deviceIdentity: DeviceIdentity,
+    onSignedOut: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val sessionViewModel: SessionViewModel = viewModel(
+        key = "session_$userId",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                SessionViewModel(
+                    repository = EduSangamRepository(db),
+                    currentUserId = userId,
+                    currentEmail = userEmail,
+                    emailVerified = emailVerified,
+                    deviceIdentity = deviceIdentity
+                )
+            }
+        }
+    )
+
+    val sessionUi by sessionViewModel.uiState.collectAsStateWithLifecycle()
+
+    val performSignOut: () -> Unit = {
+        AuthManager.signOut(context, scope) {
+            onSignedOut()
+        }
+    }
+
+    when (val status = sessionUi.status) {
+        is SessionStatus.Checking -> {
+            LoadingScreenBox("Verifying single-device security binding…")
+        }
+
+        is SessionStatus.NeedsRegistration -> {
+            RegistrationScreen(
+                isAlreadySignedInWithGoogle = true,
+                email = status.email,
+                suggestedName = status.suggestedName,
+                deviceDisplayName = deviceIdentity.deviceDisplayName,
+                isSubmitting = sessionUi.isSubmitting,
+                feedbackMessage = sessionUi.feedbackMessage,
+                onCompleteRegistration = { name, phone, prog ->
+                    sessionViewModel.completeRegistration(name, phone, prog)
+                },
+                onBack = performSignOut
+            )
+        }
+
+        is SessionStatus.DeviceBlocked -> {
+            DeviceMismatchGuardScreen(
+                registeredDeviceName = status.registeredDeviceName,
+                currentDeviceName = deviceIdentity.deviceDisplayName,
+                isSubmitting = sessionUi.isSubmitting,
+                requestSubmitted = sessionUi.resetRequestSubmitted,
+                feedbackMessage = sessionUi.feedbackMessage,
+                onSubmitResetRequest = { reason ->
+                    sessionViewModel.submitDeviceResetRequest(status.registeredDeviceId, reason)
+                },
+                onSignOut = performSignOut
+            )
+        }
+
+        is SessionStatus.Suspended -> {
+            Box(Modifier.fillMaxSize().padding(20.dp)) {
+                EmptyAcademicState(
+                    title = "Account Suspended",
+                    description = "Your EDUSANGAM account (${status.profile.email}) has been suspended by the administrator. Please contact support for assistance.",
+                    actionLabel = "Sign Out",
+                    onAction = performSignOut
+                )
+            }
+        }
+
+        is SessionStatus.SessionRevoked -> {
+            Box(Modifier.fillMaxSize().padding(20.dp)) {
+                EmptyAcademicState(
+                    title = "Session Security Update",
+                    description = status.reason,
+                    actionLabel = "Re-Verify Session",
+                    onAction = { sessionViewModel.verifySessionAndDevice() }
+                )
+            }
+        }
+
+        is SessionStatus.Error -> {
+            Box(Modifier.fillMaxSize().padding(20.dp)) {
+                EmptyAcademicState(
+                    title = "Session Verification Error",
+                    description = status.message,
+                    actionLabel = "Retry",
+                    onAction = { sessionViewModel.verifySessionAndDevice() }
+                )
+            }
+        }
+
+        is SessionStatus.Active -> {
+            VerifiedMainAppNavigation(
+                userId = userId,
+                profile = status.profile,
+                accessLevel = status.accessLevel,
+                deviceIdentity = deviceIdentity,
+                sessionViewModel = sessionViewModel,
+                onSignOut = performSignOut
+            )
+        }
+    }
+}
+
+@Composable
+private fun VerifiedMainAppNavigation(
+    userId: String,
+    profile: UserProfile,
+    accessLevel: AccessLevel,
+    deviceIdentity: DeviceIdentity,
+    sessionViewModel: SessionViewModel,
+    onSignOut: () -> Unit
+) {
+    val isSuperAdmin = accessLevel == AccessLevel.SUPER_ADMIN
+
+    val catalogViewModel: CatalogViewModel = viewModel(
+        key = "catalog_${userId}_$isSuperAdmin",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                CatalogViewModel(EduSangamRepository(db), userId, isSuperAdmin)
+            }
+        }
+    )
+
+    val adminViewModel: AdminViewModel? = if (isSuperAdmin) {
+        viewModel(
+            key = "admin_$userId",
+            factory = viewModelFactory {
+                initializer {
+                    val app = checkNotNull(this[APPLICATION_KEY])
+                    val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                    AdminViewModel(EduSangamRepository(db))
+                }
+            }
+        )
+    } else null
+
+    val universitiesState by catalogViewModel.universities.collectAsStateWithLifecycle()
+    val programmesState by catalogViewModel.programmes.collectAsStateWithLifecycle()
+    val yearsState by catalogViewModel.academicYears.collectAsStateWithLifecycle()
+    val semestersState by catalogViewModel.semesters.collectAsStateWithLifecycle()
+    val subjectsState by catalogViewModel.subjects.collectAsStateWithLifecycle()
+    val materialsState by catalogViewModel.studyMaterials.collectAsStateWithLifecycle()
+    val purchasesState by catalogViewModel.myPurchases.collectAsStateWithLifecycle()
+    val transactionsState by catalogViewModel.myTransactions.collectAsStateWithLifecycle()
+    val gatewayConfig by catalogViewModel.gatewayConfig.collectAsStateWithLifecycle()
+    val checkoutState by catalogViewModel.checkoutState.collectAsStateWithLifecycle()
+    val readerState by catalogViewModel.readerState.collectAsStateWithLifecycle()
+    val sessionUi by sessionViewModel.uiState.collectAsStateWithLifecycle()
+
+    val universities = (universitiesState as? UiState.Success)?.data.orEmpty()
+    val programmes = (programmesState as? UiState.Success)?.data.orEmpty()
+    val years = (yearsState as? UiState.Success)?.data.orEmpty()
+    val semesters = (semestersState as? UiState.Success)?.data.orEmpty()
+    val subjects = (subjectsState as? UiState.Success)?.data.orEmpty()
+    val materials = (materialsState as? UiState.Success)?.data.orEmpty()
+    val purchases = (purchasesState as? UiState.Success)?.data.orEmpty()
+    val transactions = (transactionsState as? UiState.Success)?.data.orEmpty()
+    val ownedMaterialIds = remember(purchases) { purchases.map { it.materialId }.toSet() }
+
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
+
+    val destinations = remember(isSuperAdmin) {
+        buildList {
+            add(TopLevelDestination(Routes.HOME, "Home", Icons.Default.Home, "nav_home"))
+            add(TopLevelDestination(Routes.UNIVERSITY_UOA, "Explore", Icons.Default.AccountBalance, "nav_explore"))
+            add(TopLevelDestination(Routes.MY_LIBRARY, "Library", Icons.Default.LibraryBooks, "nav_library"))
+            add(TopLevelDestination(Routes.MY_PROFILE, "Profile", Icons.Default.Person, "nav_profile"))
+            if (isSuperAdmin) {
+                add(TopLevelDestination(Routes.SUPER_ADMIN_DASHBOARD, "Admin", Icons.Default.AdminPanelSettings, "nav_admin"))
+            }
+        }
+    }
+
+    val showChromeNav = currentRoute != null && !currentRoute.startsWith("pdf_reader/")
+
+    AdaptiveShellScaffold(
+        destinations = if (showChromeNav) destinations else emptyList(),
+        currentRoute = currentRoute,
+        onNavigateTab = { route ->
+            navController.navigate(route) {
+                popUpTo(Routes.HOME) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    ) { contentPadding ->
+        NavHost(
+            navController = navController,
+            startDestination = Routes.HOME,
+            modifier = Modifier.padding(contentPadding)
+        ) {
+            // 5. Home Dashboard
+            composable(Routes.HOME) {
+                HomeDashboardScreen(
+                    accessLevel = accessLevel,
+                    userName = profile.fullName,
+                    purchases = purchases,
+                    materialsCount = materials.size,
+                    onOpenUniversityOfAllahabad = { navController.navigate(Routes.UNIVERSITY_UOA) },
+                    onOpenBaProgramme = { navController.navigate(Routes.PROGRAMME_BA) },
+                    onOpenBscProgramme = { navController.navigate(Routes.PROGRAMME_BSC) },
+                    onOpenMyLibrary = { navController.navigate(Routes.MY_LIBRARY) },
+                    onOpenComingSoon = { navController.navigate(Routes.COMING_SOON) },
+                    onOpenAbout = { navController.navigate(Routes.ABOUT) },
+                    onOpenSupport = { navController.navigate(Routes.CONTACT_SUPPORT) },
+                    onOpenSignIn = {},
+                    onOpenSuperAdmin = { navController.navigate(Routes.SUPER_ADMIN_DASHBOARD) }
+                )
+            }
+
+            // 6. University of Allahabad
+            composable(Routes.UNIVERSITY_UOA) {
+                UniversityOfAllahabadScreen(
+                    programmes = programmes,
+                    onOpenProgramme = { prog ->
+                        when (prog.id) {
+                            EduSangamConstants.PROG_BA_ID -> navController.navigate(Routes.PROGRAMME_BA)
+                            EduSangamConstants.PROG_BSC_ID -> navController.navigate(Routes.PROGRAMME_BSC)
+                            else -> navController.navigate(Routes.academicYears(prog.id))
+                        }
+                    },
+                    onOpenBaDefault = { navController.navigate(Routes.PROGRAMME_BA) },
+                    onOpenBscDefault = { navController.navigate(Routes.PROGRAMME_BSC) },
+                    onOpenComingSoon = { navController.navigate(Routes.COMING_SOON) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 7. BA Programme
+            composable(Routes.PROGRAMME_BA) {
+                ProgrammeOverviewScreen(
+                    programmeId = EduSangamConstants.PROG_BA_ID,
+                    programmeTitle = "Bachelor of Arts (BA)",
+                    programmeCode = "BA",
+                    years = years,
+                    accessLevel = accessLevel,
+                    onSelectYear = { yr -> navController.navigate(Routes.semesters(EduSangamConstants.PROG_BA_ID, yr.id)) },
+                    onViewAllYears = { navController.navigate(Routes.academicYears(EduSangamConstants.PROG_BA_ID)) },
+                    onSignIn = {},
+                    onOpenAdmin = { navController.navigate(Routes.SUPER_ADMIN_DASHBOARD) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 8. B.Sc. Programme
+            composable(Routes.PROGRAMME_BSC) {
+                ProgrammeOverviewScreen(
+                    programmeId = EduSangamConstants.PROG_BSC_ID,
+                    programmeTitle = "Bachelor of Science (B.Sc.)",
+                    programmeCode = "B.Sc.",
+                    years = years,
+                    accessLevel = accessLevel,
+                    onSelectYear = { yr -> navController.navigate(Routes.semesters(EduSangamConstants.PROG_BSC_ID, yr.id)) },
+                    onViewAllYears = { navController.navigate(Routes.academicYears(EduSangamConstants.PROG_BSC_ID)) },
+                    onSignIn = {},
+                    onOpenAdmin = { navController.navigate(Routes.SUPER_ADMIN_DASHBOARD) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 9. Academic Year Selection
+            composable(
+                route = Routes.ACADEMIC_YEARS,
+                arguments = listOf(navArgument("programmeId") { type = NavType.StringType })
+            ) { entry ->
+                val progId = entry.arguments?.getString("programmeId").orEmpty()
+                val progName = programmes.firstOrNull { it.id == progId }?.name ?: progId
+                AcademicYearSelectionScreen(
+                    programmeName = progName,
+                    years = years.filter { it.programmeId == progId },
+                    onSelectYear = { yr -> navController.navigate(Routes.semesters(progId, yr.id)) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 10. Semester Selection
+            composable(
+                route = Routes.SEMESTERS,
+                arguments = listOf(
+                    navArgument("programmeId") { type = NavType.StringType },
+                    navArgument("yearId") { type = NavType.StringType }
+                )
+            ) { entry ->
+                val progId = entry.arguments?.getString("programmeId").orEmpty()
+                val yearId = entry.arguments?.getString("yearId").orEmpty()
+                val progName = programmes.firstOrNull { it.id == progId }?.name ?: "Programme"
+                val yearName = years.firstOrNull { it.id == yearId }?.name ?: "Academic Year"
+                SemesterSelectionScreen(
+                    programmeName = progName,
+                    yearName = yearName,
+                    semesters = semesters.filter { it.academicYearId == yearId },
+                    onSelectSemester = { sem -> navController.navigate(Routes.subjects(progId, yearId, sem.id)) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 11. Subject Listing
+            composable(
+                route = Routes.SUBJECTS,
+                arguments = listOf(
+                    navArgument("programmeId") { type = NavType.StringType },
+                    navArgument("yearId") { type = NavType.StringType },
+                    navArgument("semesterId") { type = NavType.StringType }
+                )
+            ) { entry ->
+                val progId = entry.arguments?.getString("programmeId").orEmpty()
+                val yearId = entry.arguments?.getString("yearId").orEmpty()
+                val semId = entry.arguments?.getString("semesterId").orEmpty()
+                val progName = programmes.firstOrNull { it.id == progId }?.name ?: "Programme"
+                val yearName = years.firstOrNull { it.id == yearId }?.name ?: "Academic Year"
+                val semName = semesters.firstOrNull { it.id == semId }?.name ?: "Semester"
+                SubjectListingScreen(
+                    programmeName = progName,
+                    yearName = yearName,
+                    semesterName = semName,
+                    subjects = subjects.filter { it.semesterId == semId },
+                    materials = materials.filter { it.semesterId == semId },
+                    ownedMaterialIds = ownedMaterialIds,
+                    isSuperAdmin = isSuperAdmin,
+                    onOpenMaterial = { mat -> navController.navigate(Routes.pdfDetails(mat.id)) },
+                    onOpenAdmin = { navController.navigate(Routes.SUPER_ADMIN_DASHBOARD) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 12. Premium PDF Details
+            composable(
+                route = Routes.PDF_DETAILS,
+                arguments = listOf(navArgument("materialId") { type = NavType.StringType })
+            ) { entry ->
+                val matId = entry.arguments?.getString("materialId").orEmpty()
+                val mat = materials.firstOrNull { it.id == matId }
+                val subName = subjects.firstOrNull { it.id == mat?.subjectId }?.name.orEmpty()
+                val progName = programmes.firstOrNull { it.id == mat?.programmeId }?.name ?: "University of Allahabad"
+                PremiumPdfDetailsScreen(
+                    material = mat,
+                    subjectName = subName,
+                    programmeName = progName,
+                    isUnlocked = ownedMaterialIds.contains(matId),
+                    isSuperAdmin = isSuperAdmin,
+                    onBuyNow = {
+                        catalogViewModel.resetCheckoutState()
+                        navController.navigate(Routes.checkout(matId))
+                    },
+                    onReadInApp = { navController.navigate(Routes.pdfReader(matId)) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 13. Buy Now / Checkout
+            composable(
+                route = Routes.CHECKOUT,
+                arguments = listOf(navArgument("materialId") { type = NavType.StringType })
+            ) { entry ->
+                val matId = entry.arguments?.getString("materialId").orEmpty()
+                val mat = materials.firstOrNull { it.id == matId }
+                val subName = subjects.firstOrNull { it.id == mat?.subjectId }?.name.orEmpty()
+                val progName = programmes.firstOrNull { it.id == mat?.programmeId }?.name ?: "University of Allahabad"
+                CheckoutScreen(
+                    material = mat,
+                    subjectName = subName,
+                    programmeName = progName,
+                    alreadyOwned = ownedMaterialIds.contains(matId),
+                    gatewayConfig = gatewayConfig,
+                    checkoutState = checkoutState,
+                    onCreateOrder = {
+                        if (mat != null) {
+                            catalogViewModel.initiatePdfCheckout(mat, subName, progName) { txnId ->
+                                navController.navigate(Routes.paymentStatus(txnId))
+                            }
+                        }
+                    },
+                    onSubmitReference = { txnId, ref ->
+                        catalogViewModel.submitPaymentReferenceForVerification(txnId, matId, ref) { id ->
+                            navController.navigate(Routes.paymentStatus(id))
+                        }
+                    },
+                    onOpenLibrary = { navController.navigate(Routes.MY_LIBRARY) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 14. Payment Status
+            composable(
+                route = Routes.PAYMENT_STATUS,
+                arguments = listOf(navArgument("transactionId") { type = NavType.StringType })
+            ) { entry ->
+                val txnId = entry.arguments?.getString("transactionId").orEmpty()
+                val txn = transactions.firstOrNull { it.id == txnId }
+                PaymentStatusScreen(
+                    transactionId = txnId,
+                    transaction = txn,
+                    onOpenPdfReader = { matId -> navController.navigate(Routes.pdfReader(matId)) },
+                    onOpenMyLibrary = { navController.navigate(Routes.MY_LIBRARY) },
+                    onOpenPaymentHistory = { navController.navigate(Routes.PAYMENT_HISTORY) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 15. Secure In-App PDF Reader
+            composable(
+                route = Routes.PDF_READER,
+                arguments = listOf(navArgument("materialId") { type = NavType.StringType })
+            ) { entry ->
+                val matId = entry.arguments?.getString("materialId").orEmpty()
+                val mat = materials.firstOrNull { it.id == matId }
+                SecurePdfReaderScreen(
+                    material = mat,
+                    readerState = readerState,
+                    watermarkIdentity = "${profile.email} • ${deviceIdentity.shortFingerprint}",
+                    onLoadPdf = { ctx, m -> catalogViewModel.openProtectedPdf(ctx, m) },
+                    onClosePdf = { ctx -> catalogViewModel.closeProtectedPdf(ctx) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 16. My Library
+            composable(Routes.MY_LIBRARY) {
+                MyLibraryScreen(
+                    accessLevel = accessLevel,
+                    purchases = purchases,
+                    onReadPdf = { matId -> navController.navigate(Routes.pdfReader(matId)) },
+                    onBrowseCatalog = { navController.navigate(Routes.UNIVERSITY_UOA) },
+                    onSignIn = {}
+                )
+            }
+
+            // 17. My Purchases
+            composable(Routes.MY_PURCHASES) {
+                MyPurchasesScreen(
+                    purchases = purchases,
+                    onReadPdf = { matId -> navController.navigate(Routes.pdfReader(matId)) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 18. Payment History
+            composable(Routes.PAYMENT_HISTORY) {
+                PaymentHistoryScreen(
+                    transactions = transactions,
+                    onInspectTransaction = { txnId -> navController.navigate(Routes.paymentStatus(txnId)) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 19. My Profile
+            composable(Routes.MY_PROFILE) {
+                MyProfileScreen(
+                    accessLevel = accessLevel,
+                    profile = profile,
+                    currentDeviceName = deviceIdentity.deviceDisplayName,
+                    isUpdating = sessionUi.isSubmitting,
+                    feedbackMessage = sessionUi.feedbackMessage,
+                    onUpdateProfile = { name, phone, prog -> sessionViewModel.updateProfile(name, phone, prog) },
+                    onOpenPurchases = { navController.navigate(Routes.MY_PURCHASES) },
+                    onOpenPaymentHistory = { navController.navigate(Routes.PAYMENT_HISTORY) },
+                    onOpenAbout = { navController.navigate(Routes.ABOUT) },
+                    onOpenSupport = { navController.navigate(Routes.CONTACT_SUPPORT) },
+                    onOpenSuperAdmin = { navController.navigate(Routes.SUPER_ADMIN_DASHBOARD) },
+                    onSignIn = {},
+                    onSignOut = onSignOut
+                )
+            }
+
+            // 20. Coming Soon
+            composable(Routes.COMING_SOON) {
+                ComingSoonScreen(
+                    universities = universities,
+                    programmes = programmes,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 21. About EDUSANGAM
+            composable(Routes.ABOUT) {
+                AboutEduSangamScreen(onBack = { navController.popBackStack() })
+            }
+
+            // 22. Contact & Support
+            composable(Routes.CONTACT_SUPPORT) {
+                ContactSupportScreen(
+                    isSignedIn = true,
+                    currentDeviceId = profile.registeredDeviceId,
+                    isSubmitting = sessionUi.isSubmitting,
+                    feedbackMessage = sessionUi.feedbackMessage,
+                    onSubmitDeviceResetRequest = { reason ->
+                        sessionViewModel.submitDeviceResetRequest(profile.registeredDeviceId, reason)
+                    },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 23. Super Admin Login (in-session check)
+            composable(Routes.SUPER_ADMIN_LOGIN) {
+                SuperAdminLoginScreen(
+                    isSignedIn = true,
+                    isSuperAdmin = isSuperAdmin,
+                    currentEmail = profile.email,
+                    onAuthSuccess = {},
+                    onOpenAdminDashboard = { navController.navigate(Routes.SUPER_ADMIN_DASHBOARD) },
+                    onSignOut = onSignOut,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 24. Super Admin Dashboard
+            composable(Routes.SUPER_ADMIN_DASHBOARD) {
+                if (adminViewModel != null) {
+                    val adminAction by adminViewModel.actionState.collectAsStateWithLifecycle()
+                    val allUsersState by adminViewModel.allUsers.collectAsStateWithLifecycle()
+                    val allTxnsState by adminViewModel.allTransactions.collectAsStateWithLifecycle()
+                    val resetsState by adminViewModel.deviceResetRequests.collectAsStateWithLifecycle()
+                    val logsState by adminViewModel.securityLogs.collectAsStateWithLifecycle()
+                    val adminsState by adminViewModel.adminRecords.collectAsStateWithLifecycle()
+
+                    SuperAdminDashboardScreen(
+                        isSuperAdmin = true,
+                        actionState = adminAction,
+                        universities = universities,
+                        programmes = programmes,
+                        years = years,
+                        semesters = semesters,
+                        subjects = subjects,
+                        materials = materials,
+                        users = (allUsersState as? UiState.Success)?.data.orEmpty(),
+                        transactions = (allTxnsState as? UiState.Success)?.data.orEmpty(),
+                        resetRequests = (resetsState as? UiState.Success)?.data.orEmpty(),
+                        securityLogs = (logsState as? UiState.Success)?.data.orEmpty(),
+                        admins = (adminsState as? UiState.Success)?.data.orEmpty(),
+                        gatewayConfig = gatewayConfig,
+                        adminViewModel = adminViewModel,
+                        onPreviewPdfInReader = { matId -> navController.navigate(Routes.pdfReader(matId)) },
+                        onBack = { navController.popBackStack() }
+                    )
+                } else {
+                    SuperAdminLoginScreen(
+                        isSignedIn = true,
+                        isSuperAdmin = false,
+                        currentEmail = profile.email,
+                        onAuthSuccess = {},
+                        onOpenAdminDashboard = {},
+                        onSignOut = onSignOut,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdaptiveShellScaffold(
+    destinations: List<TopLevelDestination>,
+    currentRoute: String?,
+    onNavigateTab: (String) -> Unit,
+    content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp && destinations.isNotEmpty()
+        if (useRail) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                NavigationRail(containerColor = PureWhite, contentColor = RoyalBluePrimary) {
+                    destinations.forEach { dest ->
+                        val selected = currentRoute == dest.route
+                        NavigationRailItem(
+                            selected = selected,
+                            onClick = { onNavigateTab(dest.route) },
+                            icon = { Icon(dest.icon, contentDescription = dest.label) },
+                            label = { Text(dest.label) },
+                            colors = NavigationRailItemDefaults.colors(
+                                selectedIconColor = RoyalBluePrimary,
+                                selectedTextColor = RoyalBlueDeep,
+                                indicatorColor = SkyBlueLight,
+                                unselectedIconColor = SlateTextSecondary,
+                                unselectedTextColor = SlateTextSecondary
+                            ),
+                            modifier = Modifier.testTag(dest.tag)
+                        )
+                    }
+                }
+                Scaffold(
+                    modifier = Modifier.weight(1f),
+                    containerColor = BlueCanvasWhite,
+                    contentWindowInsets = WindowInsets.safeDrawing
+                ) { innerPadding ->
+                    content(innerPadding)
+                }
+            }
+        } else {
+            Scaffold(
+                containerColor = BlueCanvasWhite,
+                contentWindowInsets = WindowInsets.safeDrawing,
+                bottomBar = {
+                    if (destinations.isNotEmpty()) {
+                        Column {
+                            HorizontalDivider(color = BlueBorderSoft, thickness = 1.dp)
+                            NavigationBar(
+                                containerColor = PureWhite,
+                                tonalElevation = 0.dp
+                            ) {
+                                destinations.forEach { dest ->
+                                    val selected = currentRoute == dest.route
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { onNavigateTab(dest.route) },
+                                        icon = { Icon(dest.icon, contentDescription = dest.label) },
+                                        label = { Text(dest.label) },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = RoyalBluePrimary,
+                                            selectedTextColor = RoyalBlueDeep,
+                                            indicatorColor = SkyBlueLight,
+                                            unselectedIconColor = SlateTextSecondary,
+                                            unselectedTextColor = SlateTextSecondary
+                                        ),
+                                        modifier = Modifier.testTag(dest.tag)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                content(innerPadding)
+            }
+        }
+    }
+}

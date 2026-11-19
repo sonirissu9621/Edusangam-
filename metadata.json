@@ -1,0 +1,6 @@
+{
+  "name": "EduSangam",
+  "description": "Learn • Connect • Grow — Premium educational platform for University of Allahabad BA & B.Sc. study materials, individual paid PDF library, secure in-app PDF reader, single-device protection, and Super Admin CMS.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

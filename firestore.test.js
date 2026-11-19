@@ -1,0 +1,526 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const STUDENT_A_UID = "student_a_123";
+const STUDENT_B_UID = "student_b_456";
+const ADMIN_UID = "owner_admin_001";
+const ADMIN_EMAIL = "rishabhsoni962@gmail.com";
+
+const [emulatorHost, emulatorPortStr] = (
+  process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
+).split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+function pastDate(msOffset = 2000) {
+  return new Date(Date.now() - msOffset);
+}
+
+function adminContext() {
+  return testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  });
+}
+
+function studentContext(uid, email) {
+  return testEnv.authenticatedContext(uid, {
+    email,
+    email_verified: true,
+  });
+}
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+test("1. Unauthenticated users cannot read or write any collection", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection("universities").where("visible", "==", true).get());
+  await assertFails(unauthDb.collection("study_materials").where("published", "==", true).get());
+  await assertFails(unauthDb.collection("users").doc(STUDENT_A_UID).get());
+  await assertFails(unauthDb.collection("pdf_vault").doc("mat_1").collection("chunks").doc("chunk_0").get());
+  await assertFails(unauthDb.collection("transactions").doc("txn_1").get());
+});
+
+test("2. Email Spoofing Test: unverified admin email is strictly rejected", async () => {
+  const spoofDb = testEnv
+    .authenticatedContext("spoof_uid", {
+      email: ADMIN_EMAIL,
+      email_verified: false,
+    })
+    .firestore();
+  const now = pastDate();
+  await assertFails(
+    spoofDb.collection("universities").doc("univ_allahabad").set({
+      name: "University of Allahabad",
+      location: "Prayagraj, Uttar Pradesh, India",
+      active: true,
+      comingSoon: false,
+      visible: true,
+      sortOrder: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+
+test("3. User registration, PII isolation, and single-device immutability enforcement", async () => {
+  const studentADb = studentContext(STUDENT_A_UID, "studenta@example.com").firestore();
+  const studentBDb = studentContext(STUDENT_B_UID, "studentb@example.com").firestore();
+  const adminDb = adminContext().firestore();
+  const now = pastDate(5000);
+
+  // Student A cannot self-assign super_admin role
+  await assertFails(
+    studentADb.collection("users").doc(STUDENT_A_UID).set({
+      userId: STUDENT_A_UID,
+      email: "studenta@example.com",
+      fullName: "Aarav Sharma",
+      role: "super_admin",
+      accountStatus: "active",
+      registeredDeviceId: "dev_hash_a12345678",
+      registeredDeviceName: "Pixel 8",
+      activeSessionId: "sess_1",
+      deviceResetCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Student A registers as student with initial device binding
+  await assertSucceeds(
+    studentADb.collection("users").doc(STUDENT_A_UID).set({
+      userId: STUDENT_A_UID,
+      email: "studenta@example.com",
+      fullName: "Aarav Sharma",
+      programmePref: "Bachelor of Arts (BA)",
+      role: "student",
+      accountStatus: "active",
+      registeredDeviceId: "dev_hash_a12345678",
+      registeredDeviceName: "Pixel 8",
+      activeSessionId: "sess_1",
+      deviceResetCount: 0,
+      createdAt: now,
+      updatedAt: now,
+      lastLoginAt: now,
+    })
+  );
+
+  // Student B cannot read or list Student A's PII
+  await assertFails(studentBDb.collection("users").doc(STUDENT_A_UID).get());
+  await assertFails(studentBDb.collection("users").get());
+
+  // Student A can update profile/session without changing registeredDeviceId
+  await assertSucceeds(
+    studentADb.collection("users").doc(STUDENT_A_UID).update({
+      fullName: "Aarav K. Sharma",
+      activeSessionId: "sess_2",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Student A CANNOT overwrite or clear registeredDeviceId (single-device enforcement!)
+  await assertFails(
+    studentADb.collection("users").doc(STUDENT_A_UID).update({
+      registeredDeviceId: "dev_hash_other_999",
+      registeredDeviceName: "Other Phone",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Student A CANNOT shadow-inject ghost field
+  await assertFails(
+    studentADb.collection("users").doc(STUDENT_A_UID).update({
+      isVerified: true,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Super Admin authorizes device reset (clears registeredDeviceId & increments reset count)
+  await assertSucceeds(
+    adminDb.collection("users").doc(STUDENT_A_UID).update({
+      registeredDeviceId: "",
+      registeredDeviceName: "",
+      deviceResetCount: 1,
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Now Student A can re-bind a new device once
+  await assertSucceeds(
+    studentADb.collection("users").doc(STUDENT_A_UID).update({
+      registeredDeviceId: "dev_hash_new_987654",
+      registeredDeviceName: "Samsung Galaxy S24",
+      activeSessionId: "sess_3",
+      lastLoginAt: pastDate(200),
+      updatedAt: pastDate(200),
+    })
+  );
+});
+
+test("4. Super Admin academic CMS, individual PDF pricing & strict individual vault gating", async () => {
+  const adminDb = adminContext().firestore();
+  const studentADb = studentContext(STUDENT_A_UID, "studenta@example.com").firestore();
+  const now = pastDate(8000);
+
+  // Normal student CANNOT create university or upload PDFs
+  await assertFails(
+    studentADb.collection("universities").doc("univ_allahabad").set({
+      name: "University of Allahabad",
+      location: "Prayagraj, Uttar Pradesh, India",
+      active: true,
+      comingSoon: false,
+      visible: true,
+      sortOrder: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Super Admin creates hierarchy: University -> Programme -> Year -> Semester -> Subject -> 2 Paid PDFs
+  await assertSucceeds(
+    adminDb.collection("universities").doc("univ_allahabad").set({
+      name: "University of Allahabad",
+      location: "Prayagraj, Uttar Pradesh, India",
+      description: "First Release Active University",
+      active: true,
+      comingSoon: false,
+      visible: true,
+      sortOrder: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    adminDb.collection("programmes").doc("prog_uoa_ba").set({
+      universityId: "univ_allahabad",
+      name: "Bachelor of Arts (BA)",
+      shortCode: "BA",
+      active: true,
+      comingSoon: false,
+      visible: true,
+      sortOrder: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    adminDb.collection("academic_years").doc("yr_ba_1").set({
+      universityId: "univ_allahabad",
+      programmeId: "prog_uoa_ba",
+      name: "Year 1",
+      yearNumber: 1,
+      visible: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    adminDb.collection("semesters").doc("sem_ba_1").set({
+      universityId: "univ_allahabad",
+      programmeId: "prog_uoa_ba",
+      academicYearId: "yr_ba_1",
+      name: "Semester 1",
+      semesterNumber: 1,
+      visible: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    adminDb.collection("subjects").doc("sub_ba_1").set({
+      universityId: "univ_allahabad",
+      programmeId: "prog_uoa_ba",
+      academicYearId: "yr_ba_1",
+      semesterId: "sem_ba_1",
+      name: "Ancient History Paper I",
+      subjectCode: "AH-101",
+      visible: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Two distinct paid PDFs with independent pricing
+  await assertSucceeds(
+    adminDb.collection("study_materials").doc("mat_1").set({
+      universityId: "univ_allahabad",
+      programmeId: "prog_uoa_ba",
+      academicYearId: "yr_ba_1",
+      semesterId: "sem_ba_1",
+      subjectId: "sub_ba_1",
+      title: "Unit 1 Complete Notes PDF",
+      priceInr: 49,
+      pageCount: 24,
+      fileSizeBytes: 240000,
+      chunkCount: 1,
+      sha256Checksum: "abcdef0123456789abcdef0123456789",
+      published: true,
+      uploadedBy: ADMIN_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    adminDb.collection("study_materials").doc("mat_2").set({
+      universityId: "univ_allahabad",
+      programmeId: "prog_uoa_ba",
+      academicYearId: "yr_ba_1",
+      semesterId: "sem_ba_1",
+      subjectId: "sub_ba_1",
+      title: "Unit 2 Complete Notes PDF",
+      priceInr: 79,
+      pageCount: 36,
+      fileSizeBytes: 380000,
+      chunkCount: 1,
+      sha256Checksum: "1234567890abcdef1234567890abcdef",
+      published: true,
+      uploadedBy: ADMIN_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Super Admin uploads encrypted/chunked private PDF payloads
+  await assertSucceeds(
+    adminDb.collection("pdf_vault").doc("mat_1").collection("chunks").doc("chunk_0").set({
+      materialId: "mat_1",
+      chunkIndex: 0,
+      payloadBase64: "JVBERi0xLjQK",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("pdf_vault").doc("mat_2").collection("chunks").doc("chunk_0").set({
+      materialId: "mat_2",
+      chunkIndex: 0,
+      payloadBase64: "JVBERi0xLjQK",
+      updatedAt: now,
+    })
+  );
+
+  // Student A can browse published materials using aligned query
+  await assertSucceeds(
+    studentADb.collection("study_materials").where("published", "==", true).get()
+  );
+  // Student A CANNOT run unfiltered list query on study_materials
+  await assertFails(studentADb.collection("study_materials").get());
+
+  // Unpaid Student A is BLOCKED from reading either PDF chunk!
+  await assertFails(
+    studentADb.collection("pdf_vault").doc("mat_1").collection("chunks").doc("chunk_0").get()
+  );
+  await assertFails(
+    studentADb.collection("pdf_vault").doc("mat_2").collection("chunks").doc("chunk_0").get()
+  );
+
+  // Student A CANNOT self-grant purchase entitlement!
+  await assertFails(
+    studentADb.collection("users").doc(STUDENT_A_UID).collection("purchases").doc("mat_1").set({
+      userId: STUDENT_A_UID,
+      materialId: "mat_1",
+      materialTitle: "Unit 1 Complete Notes PDF",
+      transactionId: "TXN_FAKE",
+      amountInr: 49,
+      status: "VERIFIED",
+      verifiedBy: STUDENT_A_UID,
+      purchasedAt: now,
+    })
+  );
+
+  // Student A creates a PENDING payment transaction for mat_1
+  await assertSucceeds(
+    studentADb.collection("transactions").doc("TXN_001").set({
+      userId: STUDENT_A_UID,
+      userEmail: "studenta@example.com",
+      materialId: "mat_1",
+      materialTitle: "Unit 1 Complete Notes PDF",
+      amountInr: 49,
+      currency: "INR",
+      gatewayProvider: "UPI & QR Scanner",
+      status: "PENDING",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Student A CANNOT self-verify transaction
+  await assertFails(
+    studentADb.collection("transactions").doc("TXN_001").update({
+      status: "VERIFIED",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Student A can submit 12-digit UPI UTR reference for verification
+  await assertSucceeds(
+    studentADb.collection("transactions").doc("TXN_001").update({
+      status: "VERIFICATION_SUBMITTED",
+      gatewayReference: "432189765432",
+      updatedAt: pastDate(900),
+    })
+  );
+
+  // Super Admin verifies transaction and unlocks ONLY mat_1 for Student A
+  await assertSucceeds(
+    adminDb.collection("transactions").doc("TXN_001").update({
+      status: "VERIFIED",
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(STUDENT_A_UID).collection("purchases").doc("mat_1").set({
+      userId: STUDENT_A_UID,
+      materialId: "mat_1",
+      materialTitle: "Unit 1 Complete Notes PDF",
+      subjectName: "Ancient History Paper I",
+      programmeName: "Bachelor of Arts (BA)",
+      transactionId: "TXN_001",
+      amountInr: 49,
+      status: "VERIFIED",
+      verifiedBy: ADMIN_UID,
+      purchasedAt: pastDate(500),
+    })
+  );
+
+  // Student A can now read mat_1 chunk, STILL BLOCKED from mat_2!
+  await assertSucceeds(
+    studentADb.collection("pdf_vault").doc("mat_1").collection("chunks").doc("chunk_0").get()
+  );
+  await assertFails(
+    studentADb.collection("pdf_vault").doc("mat_2").collection("chunks").doc("chunk_0").get()
+  );
+
+  // Student A's scoped transaction query succeeds; unfiltered query fails
+  await assertSucceeds(
+    studentADb.collection("transactions").where("userId", "==", STUDENT_A_UID).get()
+  );
+  await assertFails(studentADb.collection("transactions").get());
+});
+
+test("5. Immutable security logs & device reset requests", async () => {
+  const studentADb = studentContext(STUDENT_A_UID, "studenta@example.com").firestore();
+  const studentBDb = studentContext(STUDENT_B_UID, "studentb@example.com").firestore();
+  const adminDb = adminContext().firestore();
+  const now = pastDate(3000);
+
+  await assertSucceeds(
+    studentADb.collection("device_reset_requests").doc("req_1").set({
+      userId: STUDENT_A_UID,
+      userEmail: "studenta@example.com",
+      currentDeviceId: "dev_old_1234",
+      requestedDeviceId: "dev_new_5678",
+      requestedDeviceName: "OnePlus 12",
+      reason: "Replaced broken phone",
+      status: "PENDING",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Student A cannot approve their own reset request
+  await assertFails(
+    studentADb.collection("device_reset_requests").doc("req_1").update({
+      status: "APPROVED",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Super Admin can approve reset request
+  await assertSucceeds(
+    adminDb.collection("device_reset_requests").doc("req_1").update({
+      status: "APPROVED",
+      reviewedBy: ADMIN_UID,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Security logs are append-only (cannot be updated or deleted even by admin)
+  await assertSucceeds(
+    studentADb.collection("security_logs").doc("log_1").set({
+      userId: STUDENT_A_UID,
+      userEmail: "studenta@example.com",
+      eventType: "DEVICE_MISMATCH_DENIED",
+      deviceId: "dev_new_5678",
+      deviceName: "OnePlus 12",
+      details: "Denied login from unregistered device",
+      createdAt: now,
+    })
+  );
+  await assertFails(studentBDb.collection("security_logs").doc("log_1").get());
+  await assertFails(adminDb.collection("security_logs").doc("log_1").delete());
+  await assertFails(
+    adminDb.collection("security_logs").doc("log_1").update({ details: "tampered" })
+  );
+});
+
+test("6. UPI & QR Scanner payment config is admin-write only and readable by signed-in students", async () => {
+  const adminDb = adminContext().firestore();
+  const studentADb = studentContext(STUDENT_A_UID, "studenta@example.com").firestore();
+  const now = pastDate(2000);
+
+  // Student CANNOT write UPI / QR payment configuration
+  await assertFails(
+    studentADb.collection("app_config").doc("payment_gateway").set({
+      providerName: "UPI & QR Scanner",
+      merchantName: "Spoof",
+      upiMerchantHandle: "hacker@upi",
+      qrImageBase64: "",
+      paymentInstructions: "Pay here",
+      currency: "INR",
+      enabled: true,
+      updatedAt: now,
+    })
+  );
+
+  // Super Admin CAN save official UPI ID and custom QR scanner image
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("payment_gateway").set({
+      providerName: "UPI & QR Scanner",
+      merchantName: "EDUSANGAM",
+      upiMerchantHandle: "edusangam@upi",
+      qrImageBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ",
+      paymentInstructions: "Scan QR or pay via UPI app and enter 12-digit UTR.",
+      currency: "INR",
+      enabled: true,
+      updatedAt: now,
+    })
+  );
+
+  // Signed-in Student CAN read official UPI / QR payment configuration
+  await assertSucceeds(
+    studentADb.collection("app_config").doc("payment_gateway").get()
+  );
+});

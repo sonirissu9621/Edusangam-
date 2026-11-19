@@ -1,0 +1,839 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.PhonelinkLock
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.example.data.UpiQrManager
+import com.example.model.PaymentGatewayConfig
+import com.example.model.PaymentTransaction
+import com.example.model.StudyMaterial
+import com.example.ui.components.EduTopAppBar
+import com.example.ui.components.EmptyAcademicState
+import com.example.ui.components.PremiumPriceBadge
+import com.example.ui.components.StatusPill
+import com.example.ui.components.TransactionStatusPill
+import com.example.ui.components.formatFileSize
+import com.example.ui.components.formatTimestamp
+import androidx.compose.ui.graphics.Color
+import com.example.ui.theme.BlueBorderSoft
+import com.example.ui.theme.ErrorContainerLight
+import com.example.ui.theme.ErrorCrimson
+import com.example.ui.theme.GoldContainerLight
+import com.example.ui.theme.GoldDark
+import com.example.ui.theme.GoldLight
+import com.example.ui.theme.GoldPrimary
+import com.example.ui.theme.IceBlueMist
+import com.example.ui.theme.NavyDeep
+import com.example.ui.theme.NavyPrimary
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.RoyalBlueBannerBrush
+import com.example.ui.theme.RoyalBlueDeep
+import com.example.ui.theme.RoyalBluePrimary
+import com.example.ui.theme.SkyBlueLight
+import com.example.ui.theme.SuccessContainer
+import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.WarningAmber
+import com.example.ui.theme.WarningContainer
+import com.example.viewmodel.CheckoutUiState
+
+/**
+ * Screen 12: Premium PDF Details Screen (Individual Paid Product).
+ */
+@Composable
+fun PremiumPdfDetailsScreen(
+    material: StudyMaterial?,
+    subjectName: String,
+    programmeName: String,
+    isUnlocked: Boolean,
+    isSuperAdmin: Boolean,
+    onBuyNow: () -> Unit,
+    onReadInApp: () -> Unit,
+    onBack: () -> Unit
+) {
+    Scaffold(
+        topBar = {
+            EduTopAppBar(
+                title = "Study Material Details",
+                subtitle = programmeName,
+                onBack = onBack
+            )
+        }
+    ) { innerPadding ->
+        if (material == null) {
+            Box(Modifier.fillMaxSize().padding(innerPadding).padding(20.dp)) {
+                EmptyAcademicState(
+                    title = "Study Material Not Found",
+                    description = "This PDF may have been unpublished or removed by the Super Admin."
+                )
+            }
+            return@Scaffold
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Premium Header Card
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.55f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(RoyalBlueBannerBrush)
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = subjectName.ifBlank { "Individual Paid PDF" },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = GoldLight
+                        )
+                        PremiumPriceBadge(priceInr = material.priceInr, unlocked = isUnlocked)
+                    }
+                    Text(
+                        text = material.title,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = PureWhite
+                    )
+                    if (material.description.isNotBlank()) {
+                        Text(
+                            text = material.description,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = PureWhite.copy(alpha = 0.9f)
+                        )
+                    }
+                    HorizontalDivider(color = PureWhite.copy(alpha = 0.25f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        MetaMetric("Pages", "${material.pageCount}")
+                        MetaMetric("File Size", formatFileSize(material.fileSizeBytes))
+                        MetaMetric("Individual Price", "₹${material.priceInr}")
+                    }
+                }
+            }
+
+            // Protection & Licensing Notice
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Protected In-App Reading License", style = MaterialTheme.typography.titleMedium)
+                    LicenseBullet(Icons.Default.Lock, "Individual PDF purchase: Buying this PDF unlocks ONLY this specific study material.")
+                    LicenseBullet(Icons.Default.QrCodeScanner, "Direct UPI & QR Scanner payment only (GPay, PhonePe, Paytm, BHIM). Zero card or gateway fees.")
+                    LicenseBullet(Icons.Default.Security, "Secure in-app reader only: Stored in private backend vault with no public URL or download/print export.")
+                    LicenseBullet(Icons.Default.VerifiedUser, "User-specific visible watermark applied dynamically to every page.")
+                    LicenseBullet(Icons.Default.PhonelinkLock, "Bound to your single registered Android device.")
+                }
+            }
+
+            // Primary Action CTA
+            if (isUnlocked || isSuperAdmin) {
+                Button(
+                    onClick = onReadInApp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 54.dp)
+                        .testTag("read_pdf_now_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = PureWhite),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Icon(Icons.Default.MenuBook, contentDescription = null)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = if (isSuperAdmin && !isUnlocked) "Preview in Secure Reader (Super Admin)" else "Read Inside EDUSANGAM",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+            } else {
+                Button(
+                    onClick = onBuyNow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 54.dp)
+                        .testTag("buy_now_pdf_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = NavyDeep),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Icon(Icons.Default.ShoppingCart, contentDescription = null)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "Buy Now via UPI / QR • ₹${material.priceInr}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetaMetric(label: String, value: String) {
+    Column {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = GoldLight.copy(alpha = 0.8f))
+        Text(value, style = MaterialTheme.typography.titleMedium, color = PureWhite, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun LicenseBullet(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String) {
+    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(icon, contentDescription = null, tint = GoldDark, modifier = Modifier.size(18.dp))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/**
+ * Screen 13: Buy Now / Individual PDF Checkout Screen — Strictly UPI & QR Scanner Only.
+ * Zero Razorpay, Cards, or Netbanking options. Never simulates fake payment success!
+ */
+@Composable
+fun CheckoutScreen(
+    material: StudyMaterial?,
+    subjectName: String,
+    programmeName: String,
+    alreadyOwned: Boolean,
+    gatewayConfig: PaymentGatewayConfig,
+    checkoutState: CheckoutUiState,
+    onCreateOrder: () -> Unit,
+    onSubmitReference: (transactionId: String, reference: String) -> Unit,
+    onOpenLibrary: () -> Unit,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var utrInput by remember { mutableStateOf("") }
+    var copiedUpi by remember { mutableStateOf(false) }
+    var upiLaunchFeedback by remember { mutableStateOf<String?>(null) }
+
+    val hasUpiId = gatewayConfig.upiMerchantHandle.isNotBlank()
+    val hasCustomQr = gatewayConfig.qrImageBase64.isNotBlank()
+    val isUpiReady = gatewayConfig.enabled && (hasUpiId || hasCustomQr)
+
+    // Default to Custom Merchant QR if uploaded, otherwise auto-generated Dynamic Exact-Amount UPI QR
+    var preferCustomQr by remember(hasCustomQr, hasUpiId) {
+        mutableStateOf(hasCustomQr)
+    }
+
+    val customQrBitmap = remember(gatewayConfig.qrImageBase64) {
+        UpiQrManager.decodeBase64ToBitmap(gatewayConfig.qrImageBase64)
+    }
+
+    Scaffold(
+        topBar = {
+            EduTopAppBar(
+                title = "UPI & QR Checkout",
+                subtitle = "Individual PDF Purchase",
+                onBack = onBack
+            )
+        }
+    ) { innerPadding ->
+        if (material == null) {
+            Box(Modifier.fillMaxSize().padding(innerPadding).padding(20.dp)) {
+                EmptyAcademicState(title = "Product Unavailable", description = "Selected PDF could not be found.")
+            }
+            return@Scaffold
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Order Summary Card
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.55f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Order Summary", style = MaterialTheme.typography.titleMedium)
+                        StatusPill(
+                            text = "UPI / QR ONLY",
+                            containerColor = GoldContainerLight,
+                            contentColor = NavyDeep,
+                            icon = Icons.Default.QrCode2
+                        )
+                    }
+                    HorizontalDivider()
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Default.Description, contentDescription = null, tint = NavyPrimary)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(material.title, style = MaterialTheme.typography.titleSmall)
+                            Text("$programmeName • $subjectName", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text("₹${material.priceInr}", style = MaterialTheme.typography.titleLarge, color = NavyDeep, fontWeight = FontWeight.Bold)
+                    }
+                    HorizontalDivider()
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Total Payable (INR)", style = MaterialTheme.typography.titleSmall)
+                        Text("₹${material.priceInr}", style = MaterialTheme.typography.titleLarge, color = GoldDark, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            if (alreadyOwned) {
+                Surface(color = SuccessContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Duplicate Purchase Prevented", style = MaterialTheme.typography.titleMedium, color = SuccessGreen)
+                        Text(
+                            "You have already purchased and unlocked this PDF. No additional payment is needed.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NavyDeep
+                        )
+                        Button(
+                            onClick = onOpenLibrary,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen)
+                        ) {
+                            Text("Open in My Library")
+                        }
+                    }
+                }
+                return@Column
+            }
+
+            // Accepted Payment Mode Banner (UPI & QR Scanner Only)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = GoldDark)
+                        Text("UPI & QR Scanner Payment Only", style = MaterialTheme.typography.titleSmall)
+                    }
+                    Text(
+                        text = if (isUpiReady) {
+                            gatewayConfig.paymentInstructions.ifBlank {
+                                "Scan the official QR code or pay via any UPI app (GPay, PhonePe, Paytm, BHIM), then submit your 12-digit UTR number below."
+                            }
+                        } else {
+                            "Official UPI ID / QR Scanner has not been activated yet by the EDUSANGAM Super Admin. Please check back shortly."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        color = IceBlueMist,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, BlueBorderSoft),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Supported Apps: GPay • PhonePe • Paytm • BHIM • Any UPI App\n(Debit/Credit Cards & Third-Party Gateways are disabled)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = RoyalBlueDeep,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            }
+
+            if (!checkoutState.message.isNullOrBlank()) {
+                Surface(
+                    color = if (checkoutState.isError) ErrorContainerLight else IceBlueMist,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = checkoutState.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (checkoutState.isError) ErrorCrimson else NavyDeep,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
+            // Step 1: Create Unique Order ID to Reveal UPI QR Scanner & Pay Options
+            if (checkoutState.activeTransactionId == null) {
+                Button(
+                    onClick = onCreateOrder,
+                    enabled = !checkoutState.isProcessing && isUpiReady,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 54.dp)
+                        .testTag("checkout_initiate_payment_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    if (checkoutState.isProcessing) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = PureWhite, strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Default.QrCode2, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (isUpiReady) "Proceed to UPI / QR Scanner • ₹${material.priceInr}" else "UPI / QR Not Configured Yet",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            } else {
+                // Step 2: Live UPI QR Scanner + Direct UPI App Pay + 12-Digit UTR Submission
+                val txnId = checkoutState.activeTransactionId
+                val upiPaymentUri = remember(gatewayConfig.upiMerchantHandle, gatewayConfig.merchantName, material.priceInr, txnId) {
+                    if (hasUpiId) {
+                        UpiQrManager.buildUpiPaymentUri(
+                            upiId = gatewayConfig.upiMerchantHandle,
+                            merchantName = gatewayConfig.merchantName,
+                            amountInr = material.priceInr,
+                            transactionId = txnId,
+                            note = "EDUSANGAM ${material.title}"
+                        )
+                    } else null
+                }
+                val dynamicQrBitmap = remember(upiPaymentUri) {
+                    upiPaymentUri?.let { UpiQrManager.generateQrBitmap(it.toString(), sizePx = 600) }
+                }
+
+                // QR Scanner Card
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = PureWhite),
+                    border = BorderStroke(1.5.dp, GoldPrimary)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "Step 1: Scan QR or Pay via UPI",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = NavyDeep,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Order ID: $txnId",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GoldDark
+                        )
+
+                        // If Admin provided both Custom QR photo AND UPI ID, allow switching between them
+                        if (hasCustomQr && hasUpiId) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FilterChip(
+                                    selected = preferCustomQr,
+                                    onClick = { preferCustomQr = true },
+                                    label = { Text("Merchant QR") }
+                                )
+                                FilterChip(
+                                    selected = !preferCustomQr,
+                                    onClick = { preferCustomQr = false },
+                                    label = { Text("Exact ₹${material.priceInr} QR") }
+                                )
+                            }
+                        }
+
+                        val activeQrBitmap = if (preferCustomQr && customQrBitmap != null) customQrBitmap else (dynamicQrBitmap ?: customQrBitmap)
+                        if (activeQrBitmap != null) {
+                            Surface(
+                                color = PureWhite,
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(2.dp, NavyDeep.copy(alpha = 0.15f)),
+                                shadowElevation = 2.dp
+                            ) {
+                                Image(
+                                    bitmap = activeQrBitmap.asImageBitmap(),
+                                    contentDescription = "Official EDUSANGAM UPI QR Scanner Code",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .size(230.dp)
+                                        .padding(10.dp)
+                                        .testTag("upi_qr_code_image")
+                                )
+                            }
+                            Text(
+                                text = "Payee: ${gatewayConfig.merchantName} • Amount: ₹${material.priceInr}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = NavyDeep,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+
+                        // Official UPI ID with One-Tap Copy
+                        if (hasUpiId) {
+                            Surface(
+                                color = GoldContainerLight,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Official UPI ID", style = MaterialTheme.typography.labelSmall, color = GoldDark)
+                                        Text(
+                                            text = gatewayConfig.upiMerchantHandle,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = NavyDeep,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(gatewayConfig.upiMerchantHandle))
+                                            copiedUpi = true
+                                        },
+                                        modifier = Modifier.testTag("copy_upi_id_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (copiedUpi) Icons.Default.CheckCircle else Icons.Default.ContentCopy,
+                                            contentDescription = "Copy Official UPI ID",
+                                            tint = if (copiedUpi) SuccessGreen else NavyDeep
+                                        )
+                                    }
+                                }
+                            }
+                            if (copiedUpi) {
+                                Text("UPI ID copied to clipboard!", style = MaterialTheme.typography.labelSmall, color = SuccessGreen)
+                            }
+                        }
+
+                        // One-Tap Open Installed UPI App (GPay / PhonePe / Paytm / BHIM)
+                        if (upiPaymentUri != null) {
+                            Button(
+                                onClick = {
+                                    val upiIntent = Intent(Intent.ACTION_VIEW, upiPaymentUri)
+                                    val chooser = Intent.createChooser(upiIntent, "Pay ₹${material.priceInr} with UPI App")
+                                    runCatching {
+                                        context.startActivity(chooser)
+                                        upiLaunchFeedback = "UPI app opened. Complete the ₹${material.priceInr} payment, then enter your 12-digit UTR number below."
+                                    }.onFailure {
+                                        upiLaunchFeedback = "No UPI app found on this device. Please scan the QR code above from another phone or pay to ${gatewayConfig.upiMerchantHandle}."
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 50.dp)
+                                    .testTag("launch_upi_app_button"),
+                                colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = NavyDeep),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Default.AccountBalanceWallet, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Pay ₹${material.priceInr} via UPI App", fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        if (!upiLaunchFeedback.isNullOrBlank()) {
+                            Text(
+                                text = upiLaunchFeedback!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NavyPrimary,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+
+                // Step 3: Submit 12-Digit UPI UTR Reference for Verification
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.5.dp, NavyPrimary)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("Step 2: Enter UPI UTR / Reference Number", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "After completing your ₹${material.priceInr} UPI payment, copy the 12-digit UTR / UPI Reference ID from your GPay, PhonePe, Paytm, or BHIM receipt and submit below.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = utrInput,
+                            onValueChange = { utrInput = it },
+                            label = { Text("12-Digit UPI UTR / Reference Number *") },
+                            placeholder = { Text("e.g., 432189765432") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("payment_reference_input")
+                        )
+                        Button(
+                            onClick = { onSubmitReference(txnId, utrInput) },
+                            enabled = !checkoutState.isProcessing && utrInput.trim().length >= 6,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 50.dp)
+                                .testTag("submit_payment_verification_button"),
+                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
+                        ) {
+                            if (checkoutState.isProcessing) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = PureWhite, strokeWidth = 2.dp)
+                            } else {
+                                Text("I Have Paid • Submit UTR for Verification")
+                            }
+                        }
+                        Text(
+                            text = "Security Policy: EDUSANGAM never auto-unlocks unpaid PDFs. Your PDF unlocks automatically in My Library immediately once your UPI UTR is verified.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Screen 14: Payment Status Screen (Live synced with Firestore transaction record).
+ */
+@Composable
+fun PaymentStatusScreen(
+    transactionId: String,
+    transaction: PaymentTransaction?,
+    onOpenPdfReader: (materialId: String) -> Unit,
+    onOpenMyLibrary: () -> Unit,
+    onOpenPaymentHistory: () -> Unit,
+    onBack: () -> Unit
+) {
+    val status = transaction?.status ?: "PENDING"
+    val (icon, bg, fg, heading, subtitle) = when (status) {
+        "VERIFIED" -> StatusVisuals(
+            Icons.Default.CheckCircle,
+            SuccessContainer,
+            SuccessGreen,
+            "UPI Payment Verified & PDF Unlocked!",
+            "Your individual PDF license has been verified and added to My Library."
+        )
+        "FAILED", "CANCELLED" -> StatusVisuals(
+            Icons.Default.Error,
+            ErrorContainerLight,
+            ErrorCrimson,
+            "Payment Not Verified",
+            transaction?.failureReason?.ifBlank { "UPI transaction could not be verified or was cancelled. No PDF was unlocked." }
+                ?: "UPI transaction failed or was cancelled."
+        )
+        else -> StatusVisuals(
+            Icons.Default.HourglassTop,
+            WarningContainer,
+            WarningAmber,
+            "Awaiting UPI Payment Verification",
+            "Your UPI UTR reference has been recorded under $transactionId. Once verified by EDUSANGAM Super Admin, this PDF unlocks automatically in My Library."
+        )
+    }
+
+    Scaffold(
+        topBar = {
+            EduTopAppBar(
+                title = "UPI Payment Status",
+                subtitle = transactionId,
+                onBack = onBack
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(76.dp)
+                    .clip(CircleShape)
+                    .background(bg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = status, tint = fg, modifier = Modifier.size(44.dp))
+            }
+            Text(heading, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Status", style = MaterialTheme.typography.bodySmall)
+                        TransactionStatusPill(status)
+                    }
+                    ReceiptLine("Order / TXN ID", transactionId)
+                    if (transaction != null) {
+                        ReceiptLine("Study Material", transaction.materialTitle)
+                        ReceiptLine("Amount", "₹${transaction.amountInr} (${transaction.currency})")
+                        ReceiptLine("Payment Mode", transaction.gatewayProvider.ifBlank { "UPI & QR Scanner" })
+                        if (transaction.gatewayReference.isNotBlank()) {
+                            ReceiptLine("UPI UTR Number", transaction.gatewayReference)
+                        }
+                        ReceiptLine("Timestamp", formatTimestamp(transaction.updatedAt ?: transaction.createdAt))
+                    }
+                }
+            }
+
+            if (status == "VERIFIED" && transaction != null) {
+                Button(
+                    onClick = { onOpenPdfReader(transaction.materialId) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .testTag("status_read_unlocked_pdf_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = PureWhite)
+                ) {
+                    Icon(Icons.Default.MenuBook, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Open Unlocked PDF Now")
+                }
+            }
+
+            Button(
+                onClick = onOpenMyLibrary,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
+            ) {
+                Text("Go to My Library")
+            }
+            OutlinedButton(
+                onClick = onOpenPaymentHistory,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            ) {
+                Text("View Payment History")
+            }
+        }
+    }
+}
+
+private data class StatusVisuals(
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val bg: androidx.compose.ui.graphics.Color,
+    val fg: androidx.compose.ui.graphics.Color,
+    val heading: String,
+    val subtitle: String
+)
+
+@Composable
+private fun ReceiptLine(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(12.dp))
+        Text(value, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.End)
+    }
+}

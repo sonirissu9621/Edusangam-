@@ -1,0 +1,713 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LibraryBooks
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhonelinkLock
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.ShoppingBag
+import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.model.AccessLevel
+import com.example.model.PaymentTransaction
+import com.example.model.UserProfile
+import com.example.model.UserPurchase
+import com.example.ui.components.EduSangamLogoImage
+import com.example.ui.components.EduTopAppBar
+import com.example.ui.components.EmptyAcademicState
+import com.example.ui.components.SectionHeader
+import com.example.ui.components.StatusPill
+import com.example.ui.components.TransactionStatusPill
+import com.example.ui.components.formatTimestamp
+import androidx.compose.ui.graphics.Color
+import com.example.ui.theme.ErrorCrimson
+import com.example.ui.theme.GoldContainerLight
+import com.example.ui.theme.GoldDark
+import com.example.ui.theme.GoldLight
+import com.example.ui.theme.GoldPrimary
+import com.example.ui.theme.NavyDeep
+import com.example.ui.theme.NavyPrimary
+import com.example.ui.theme.PureWhite
+import com.example.ui.theme.RoyalBlueBannerBrush
+import com.example.ui.theme.RoyalBlueDeep
+import com.example.ui.theme.RoyalBluePrimary
+import com.example.ui.theme.SuccessContainer
+import com.example.ui.theme.SuccessGreen
+
+/**
+ * Screen 16: My Library — Displays strictly the user's individually verified purchased PDFs.
+ */
+@Composable
+fun MyLibraryScreen(
+    accessLevel: AccessLevel,
+    purchases: List<UserPurchase>,
+    onReadPdf: (materialId: String) -> Unit,
+    onBrowseCatalog: () -> Unit,
+    onSignIn: () -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            SectionHeader(
+                title = "My Library",
+                subtitle = "Verified individual PDFs readable strictly inside EDUSANGAM"
+            )
+        }
+
+        if (accessLevel == AccessLevel.GUEST) {
+            item {
+                EmptyAcademicState(
+                    icon = Icons.Default.LibraryBooks,
+                    title = "Sign In to Access My Library",
+                    description = "Your purchased University of Allahabad study PDFs remain securely tied to your individual account.",
+                    actionLabel = "Sign In with Google",
+                    onAction = onSignIn
+                )
+            }
+        } else if (purchases.isEmpty()) {
+            item {
+                EmptyAcademicState(
+                    icon = Icons.Default.LibraryBooks,
+                    title = "Your Study Library Is Empty",
+                    description = "Purchase any individual BA or B.Sc. subject PDF to unlock it immediately inside EDUSANGAM's secure reader.",
+                    actionLabel = "Browse University of Allahabad",
+                    onAction = onBrowseCatalog
+                )
+            }
+        } else {
+            items(purchases, key = { it.id.ifBlank { it.materialId } }) { purchase ->
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("library_item_${purchase.materialId}"),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.35f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            StatusPill("VERIFIED LICENSE", SuccessContainer, SuccessGreen)
+                            Text("₹${purchase.amountInr}", style = MaterialTheme.typography.labelMedium, color = GoldDark)
+                        }
+                        Text(purchase.materialTitle, style = MaterialTheme.typography.titleMedium)
+                        if (purchase.subjectName.isNotBlank() || purchase.programmeName.isNotBlank()) {
+                            Text(
+                                text = listOf(purchase.programmeName, purchase.subjectName).filter { it.isNotBlank() }.joinToString(" • "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = "Unlocked on ${formatTimestamp(purchase.purchasedAt)} • TXN: ${purchase.transactionId}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = { onReadPdf(purchase.materialId) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("library_read_button_${purchase.materialId}"),
+                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
+                        ) {
+                            Icon(Icons.Default.MenuBook, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Read Inside EDUSANGAM")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Screen 17: My Purchases — Detailed entitlement records per individual PDF.
+ */
+@Composable
+fun MyPurchasesScreen(
+    purchases: List<UserPurchase>,
+    onReadPdf: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    Scaffold(
+        topBar = {
+            EduTopAppBar(
+                title = "My Purchases",
+                subtitle = "${purchases.size} Individual PDF License(s)",
+                onBack = onBack
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (purchases.isEmpty()) {
+                item {
+                    EmptyAcademicState(
+                        icon = Icons.Default.ShoppingBag,
+                        title = "No Purchases Yet",
+                        description = "Every individual subject PDF you purchase will be permanently recorded here."
+                    )
+                }
+            } else {
+                items(purchases, key = { it.id.ifBlank { it.materialId } }) { p ->
+                    Card(
+                        onClick = { onReadPdf(p.materialId) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(Icons.Default.Description, contentDescription = null, tint = GoldDark)
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(p.materialTitle, style = MaterialTheme.typography.titleSmall)
+                                Text("TXN: ${p.transactionId}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Paid ₹${p.amountInr} • ${formatTimestamp(p.purchasedAt)}", style = MaterialTheme.typography.bodySmall, color = SuccessGreen)
+                            }
+                            Icon(Icons.Default.ChevronRight, contentDescription = null)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Screen 18: Payment History — Full transaction ledger with unique TXN IDs & verification statuses.
+ */
+@Composable
+fun PaymentHistoryScreen(
+    transactions: List<PaymentTransaction>,
+    onInspectTransaction: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    Scaffold(
+        topBar = {
+            EduTopAppBar(
+                title = "Payment History",
+                subtitle = "${transactions.size} Transaction Record(s)",
+                onBack = onBack
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (transactions.isEmpty()) {
+                item {
+                    EmptyAcademicState(
+                        icon = Icons.Default.ReceiptLong,
+                        title = "No Payment Transactions",
+                        description = "Your individual PDF checkout receipts and verification statuses will appear here."
+                    )
+                }
+            } else {
+                items(transactions, key = { it.id }) { txn ->
+                    Card(
+                        onClick = { onInspectTransaction(txn.id) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("txn_row_${txn.id}"),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("₹${txn.amountInr} ${txn.currency}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                TransactionStatusPill(txn.status)
+                            }
+                            Text(txn.materialTitle, style = MaterialTheme.typography.titleSmall)
+                            Text("Transaction ID: ${txn.id}", style = MaterialTheme.typography.labelSmall, color = GoldDark)
+                            if (txn.gatewayReference.isNotBlank()) {
+                                Text("Reference / UTR: ${txn.gatewayReference}", style = MaterialTheme.typography.labelSmall)
+                            }
+                            Text(
+                                text = "${txn.gatewayProvider} • ${formatTimestamp(txn.updatedAt ?: txn.createdAt)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Screen 19: My Profile Screen.
+ */
+@Composable
+fun MyProfileScreen(
+    accessLevel: AccessLevel,
+    profile: UserProfile?,
+    currentDeviceName: String,
+    isUpdating: Boolean,
+    feedbackMessage: String?,
+    onUpdateProfile: (fullName: String, phone: String, programmePref: String) -> Unit,
+    onOpenPurchases: () -> Unit,
+    onOpenPaymentHistory: () -> Unit,
+    onOpenAbout: () -> Unit,
+    onOpenSupport: () -> Unit,
+    onOpenSuperAdmin: () -> Unit,
+    onSignIn: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    var editMode by remember { mutableStateOf(false) }
+    var nameInput by remember(profile?.fullName) { mutableStateOf(profile?.fullName.orEmpty()) }
+    var phoneInput by remember(profile?.phone) { mutableStateOf(profile?.phone.orEmpty()) }
+    var progInput by remember(profile?.programmePref) { mutableStateOf(profile?.programmePref.orEmpty()) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        if (accessLevel == AccessLevel.GUEST || profile == null) {
+            EmptyAcademicState(
+                icon = Icons.Default.Person,
+                title = "Guest Profile",
+                description = "Sign in with Google to manage your personal EDUSANGAM profile, view individual purchases, and read unlocked PDFs.",
+                actionLabel = "Sign In with Google",
+                onAction = onSignIn
+            )
+            ProfileNavRow(Icons.Default.Info, "About EDUSANGAM", "Learn • Connect • Grow", onOpenAbout)
+            ProfileNavRow(Icons.Default.SupportAgent, "Contact & Support", "Help, device resets & queries", onOpenSupport)
+            return@Column
+        }
+
+        // User Identity Card
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+            border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.55f))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(RoyalBlueBannerBrush)
+                    .padding(18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(PureWhite),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = profile.fullName.take(1).uppercase().ifBlank { "E" },
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = RoyalBlueDeep,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(profile.fullName, style = MaterialTheme.typography.titleLarge, color = PureWhite)
+                    Text(profile.email, style = MaterialTheme.typography.bodySmall, color = GoldLight)
+                    if (profile.programmePref.isNotBlank()) {
+                        Text(profile.programmePref, style = MaterialTheme.typography.labelSmall, color = PureWhite.copy(alpha = 0.9f))
+                    }
+                }
+            }
+        }
+
+        // Registered Single Device Card
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(Icons.Default.PhonelinkLock, contentDescription = null, tint = GoldDark)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Registered Single Device", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = profile.registeredDeviceName.ifBlank { currentDeviceName },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Resets authorized: ${profile.deviceResetCount} • Account Status: ${profile.accountStatus.uppercase()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SuccessGreen
+                    )
+                }
+            }
+        }
+
+        if (!feedbackMessage.isNullOrBlank()) {
+            Surface(color = GoldContainerLight, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Text(feedbackMessage, style = MaterialTheme.typography.bodySmall, color = NavyDeep, modifier = Modifier.padding(12.dp))
+            }
+        }
+
+        // Inline Edit Profile Section
+        if (editMode) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, GoldPrimary)
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Edit Personal Details", style = MaterialTheme.typography.titleMedium)
+                    OutlinedTextField(
+                        value = nameInput,
+                        onValueChange = { nameInput = it },
+                        label = { Text("Full Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = phoneInput,
+                        onValueChange = { phoneInput = it },
+                        label = { Text("Phone Number") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = progInput,
+                        onValueChange = { progInput = it },
+                        label = { Text("Programme (BA / B.Sc.)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(onClick = { editMode = false }, modifier = Modifier.weight(1f)) {
+                            Text("Cancel")
+                        }
+                        Button(
+                            onClick = {
+                                onUpdateProfile(nameInput, phoneInput, progInput)
+                                editMode = false
+                            },
+                            enabled = !isUpdating && nameInput.isNotBlank(),
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
+                        ) {
+                            Text("Save")
+                        }
+                    }
+                }
+            }
+        } else {
+            OutlinedButton(
+                onClick = { editMode = true },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("edit_profile_button")
+            ) {
+                Text("Edit Profile Details")
+            }
+        }
+
+        if (accessLevel == AccessLevel.SUPER_ADMIN) {
+            ProfileNavRow(
+                Icons.Default.AdminPanelSettings,
+                "Super Admin Dashboard",
+                "Owner CMS, PDF Vault Uploads, Payments & Device Resets",
+                onOpenSuperAdmin
+            )
+        }
+
+        ProfileNavRow(Icons.Default.ShoppingBag, "My Purchases", "View unlocked individual PDF licenses", onOpenPurchases)
+        ProfileNavRow(Icons.Default.ReceiptLong, "Payment History", "Unique Transaction IDs & verification logs", onOpenPaymentHistory)
+        ProfileNavRow(Icons.Default.Info, "About EDUSANGAM", "Mission, branding & content protection", onOpenAbout)
+        ProfileNavRow(Icons.Default.SupportAgent, "Contact & Support", "Device reset help & merchant support", onOpenSupport)
+
+        HorizontalDivider()
+
+        OutlinedButton(
+            onClick = onSignOut,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 50.dp)
+                .testTag("profile_sign_out_button"),
+            border = BorderStroke(1.dp, ErrorCrimson)
+        ) {
+            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = ErrorCrimson)
+            Spacer(Modifier.width(8.dp))
+            Text("Sign Out", color = ErrorCrimson)
+        }
+    }
+}
+
+@Composable
+private fun ProfileNavRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = NavyPrimary)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.Default.ChevronRight, contentDescription = null)
+        }
+    }
+}
+
+/**
+ * Screen 21: About EDUSANGAM Screen.
+ */
+@Composable
+fun AboutEduSangamScreen(onBack: () -> Unit) {
+    Scaffold(
+        topBar = {
+            EduTopAppBar(
+                title = "About EDUSANGAM",
+                subtitle = stringResource(R.string.brand_tagline),
+                onBack = onBack
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            EduSangamLogoImage(size = 92.dp)
+            Text(stringResource(R.string.brand_wordmark), style = MaterialTheme.typography.headlineMedium)
+            Text(stringResource(R.string.brand_tagline), style = MaterialTheme.typography.labelMedium, color = GoldDark)
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Our Mission", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "EDUSANGAM is a dedicated higher-education learning platform launched exclusively for University of Allahabad (Prayagraj, Uttar Pradesh, India) Bachelor of Arts (BA) and Bachelor of Science (B.Sc.) scholars.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Every study material PDF is individually curated, independently priced, and delivered inside EDUSANGAM's protected in-app reader with visible user watermarking and single-device session verification.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.Security, contentDescription = null, tint = GoldDark)
+                        Text("Content Protection Notice", style = MaterialTheme.typography.titleSmall)
+                    }
+                    Text(
+                        text = "PDFs are stored in a private backend vault gated per verified individual purchase, with no public download URLs or external export. While EDUSANGAM applies in-app watermarks and Android display-security controls to deter unauthorized sharing, no software system can technically guarantee prevention of all external photography or copying.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Screen 22: Contact & Support Screen.
+ */
+@Composable
+fun ContactSupportScreen(
+    isSignedIn: Boolean,
+    currentDeviceId: String,
+    isSubmitting: Boolean,
+    feedbackMessage: String?,
+    onSubmitDeviceResetRequest: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    var resetReason by remember { mutableStateOf("") }
+
+    Scaffold(
+        topBar = {
+            EduTopAppBar(
+                title = "Contact & Support",
+                subtitle = "EDUSANGAM Helpdesk",
+                onBack = onBack
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.Email, contentDescription = null, tint = GoldDark)
+                        Text("Official EDUSANGAM Support", style = MaterialTheme.typography.titleMedium)
+                    }
+                    Text("University of Allahabad • Prayagraj, Uttar Pradesh, India", style = MaterialTheme.typography.bodySmall, color = GoldDark)
+                    Text(
+                        text = "For payment verification queries, include your unique Transaction ID (TXN_EDS_...) and UTR reference number from Payment History.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (isSignedIn) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.55f))
+                ) {
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Request Single-Device Reset", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Planning to switch to a new Android phone? Submit a request here. Only the EDUSANGAM Super Admin can authorize device resets.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (!feedbackMessage.isNullOrBlank()) {
+                            Surface(color = GoldContainerLight, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                Text(feedbackMessage, style = MaterialTheme.typography.bodySmall, color = NavyDeep, modifier = Modifier.padding(10.dp))
+                            }
+                        }
+                        OutlinedTextField(
+                            value = resetReason,
+                            onValueChange = { resetReason = it },
+                            label = { Text("Reason for device reset") },
+                            placeholder = { Text("e.g., Switching to a new smartphone") },
+                            minLines = 2,
+                            modifier = Modifier.fillMaxWidth().testTag("support_reset_reason_input")
+                        )
+                        Button(
+                            onClick = {
+                                onSubmitDeviceResetRequest(resetReason)
+                                resetReason = ""
+                            },
+                            enabled = !isSubmitting && resetReason.trim().length >= 3,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("support_submit_reset_button"),
+                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
+                        ) {
+                            Text("Submit Device Reset Request")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

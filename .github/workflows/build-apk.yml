@@ -1,0 +1,44 @@
+name: Build EDUSANGAM APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Accept Android SDK licenses & install Android 36.1
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36.1" "build-tools;36.0.0"
+
+      - name: Restore official debug keystore for Firebase Google Sign-In
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Build EDUSANGAM Debug APK
+        run: gradle :app:assembleDebug --no-daemon
+
+      - name: Upload EDUSANGAM APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: EDUSANGAM-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

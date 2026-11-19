@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">EduSangam</string>
+    <string name="brand_wordmark">EDUSANGAM</string>
+    <string name="brand_tagline">LEARN • CONNECT • GROW</string>
+    <string name="coming_soon_message">Coming Soon – We\'re working hard to bring this programme to EDUSANGAM.</string>
+    <string name="device_mismatch_message">This account is already registered on another device. Only one device is allowed per account.</string>
+    <string name="uoa_name">University of Allahabad</string>
+    <string name="uoa_location">Prayagraj, Uttar Pradesh, India</string>
+    <string name="sign_in_with_google">Continue with Google</string>
+    <string name="content_desc_logo">EDUSANGAM Official Crest Logo</string>
+    <string name="content_desc_campus_hero">University of Allahabad Prayagraj Campus Illustration</string>
+</resources>

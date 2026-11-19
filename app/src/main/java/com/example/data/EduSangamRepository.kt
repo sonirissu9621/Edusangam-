@@ -1,0 +1,1508 @@
+package com.example.data
+
+import android.content.Context
+import com.example.R
+import com.example.model.AcademicYear
+import com.example.model.AdminRecord
+import com.example.model.DeviceResetRequest
+import com.example.model.EduSangamConstants
+import com.example.model.PaymentGatewayConfig
+import com.example.model.PaymentTransaction
+import com.example.model.Programme
+import com.example.model.SecurityLog
+import com.example.model.Semester
+import com.example.model.StudyMaterial
+import com.example.model.Subject
+import com.example.model.University
+import com.example.model.UserProfile
+import com.example.model.UserPurchase
+import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import java.util.UUID
+
+sealed interface DeviceRegistrationOutcome {
+    data class Verified(val profile: UserProfile, val sessionId: String) : DeviceRegistrationOutcome
+    data class NeedsOnboarding(val email: String, val suggestedName: String) : DeviceRegistrationOutcome
+    data class DeviceMismatch(
+        val registeredDeviceName: String,
+        val registeredDeviceId: String,
+        val profile: UserProfile
+    ) : DeviceRegistrationOutcome
+    data class AccountSuspended(val profile: UserProfile) : DeviceRegistrationOutcome
+}
+
+class EduSangamRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
+
+    private fun requireUserId(): String =
+        auth.currentUser?.uid
+            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+
+    private fun sanitizeId(raw: String): String =
+        raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(96).ifBlank { "id_${UUID.randomUUID().toString().take(8)}" }
+
+    private fun <T> Flow<T>.logAndRethrow(op: OperationType, path: String, expectedUid: String): Flow<T> =
+        this.catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            val toLog = firestoreError ?: (error as? Exception)
+            if (toLog != null && auth.currentUser?.uid == expectedUid) {
+                handleFirestoreError(toLog, op, path)
+            }
+            throw error
+        }
+
+    // -------------------------------------------------------------------------
+    // ADMIN VERIFICATION & ROLE MANAGEMENT
+    // -------------------------------------------------------------------------
+    suspend fun checkIsSuperAdmin(uid: String, email: String?, emailVerified: Boolean): Boolean {
+        if (emailVerified && email.equals(EduSangamConstants.BOOTSTRAPPED_SUPER_ADMIN_EMAIL, ignoreCase = true)) {
+            return true
+        }
+        return try {
+            val snap = db.collection("admins").document(uid).get().await()
+            snap.exists()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "admins/$uid")
+            false
+        }
+    }
+
+    fun observeAdmins(): Flow<List<AdminRecord>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("admins").snapshots()
+                .map { snap -> snap.toObjects(AdminRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .logAndRethrow(OperationType.LIST, "admins", uid)
+        )
+    }
+
+    suspend fun grantAdminRole(targetUid: String, targetEmail: String, displayName: String): Result<Unit> {
+        val cleanUid = sanitizeId(targetUid)
+        val path = "admins/$cleanUid"
+        return try {
+            val actorUid = requireUserId()
+            val payload = mapOf(
+                "email" to targetEmail.trim().take(200),
+                "displayName" to displayName.trim().ifBlank { targetEmail }.take(120),
+                "grantedBy" to actorUid,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("admins").document(cleanUid).set(payload).await()
+            // Sync user role field if user doc exists
+            val userDoc = db.collection("users").document(cleanUid).get().await()
+            if (userDoc.exists()) {
+                db.collection("users").document(cleanUid).update(
+                    mapOf("role" to "super_admin", "updatedAt" to FieldValue.serverTimestamp())
+                ).await()
+            }
+            logSecurityEvent(
+                userId = cleanUid,
+                userEmail = targetEmail,
+                eventType = "ADMIN_ROLE_CHANGED",
+                deviceId = "admin_console",
+                deviceName = "Super Admin Console",
+                details = "Super Admin role granted by $actorUid"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun revokeAdminRole(targetUid: String, targetEmail: String): Result<Unit> {
+        val cleanUid = sanitizeId(targetUid)
+        val path = "admins/$cleanUid"
+        return try {
+            val actorUid = requireUserId()
+            db.collection("admins").document(cleanUid).delete().await()
+            val userDoc = db.collection("users").document(cleanUid).get().await()
+            if (userDoc.exists()) {
+                db.collection("users").document(cleanUid).update(
+                    mapOf("role" to "student", "updatedAt" to FieldValue.serverTimestamp())
+                ).await()
+            }
+            logSecurityEvent(
+                userId = cleanUid,
+                userEmail = targetEmail,
+                eventType = "ADMIN_ROLE_CHANGED",
+                deviceId = "admin_console",
+                deviceName = "Super Admin Console",
+                details = "Admin role revoked by $actorUid"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // USER PROFILE & STRICT SINGLE-DEVICE ENFORCEMENT
+    // -------------------------------------------------------------------------
+    suspend fun verifyOrInspectUserDevice(
+        device: DeviceIdentity,
+        isAdminAccount: Boolean
+    ): Result<DeviceRegistrationOutcome> {
+        val currentUser = auth.currentUser
+            ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val uid = currentUser.uid
+        val email = currentUser.email.orEmpty().ifBlank { "$uid@edusangam.user" }
+        val docRef = db.collection("users").document(uid)
+
+        return try {
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
+                return Result.success(
+                    DeviceRegistrationOutcome.NeedsOnboarding(
+                        email = email,
+                        suggestedName = currentUser.displayName.orEmpty().ifBlank { email.substringBefore("@") }
+                    )
+                )
+            }
+            val profile = snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?: return Result.failure(IllegalStateException("Unable to read user profile."))
+
+            if (profile.accountStatus == "suspended" && !isAdminAccount) {
+                return Result.success(DeviceRegistrationOutcome.AccountSuspended(profile))
+            }
+
+            val newSessionId = "sess_${UUID.randomUUID().toString().replace("-", "").take(24)}"
+
+            // Case A: Super Admin authorized a device reset (registeredDeviceId == "") -> bind this device once
+            if (profile.registeredDeviceId.isBlank()) {
+                docRef.update(
+                    mapOf(
+                        "registeredDeviceId" to device.deviceIdHash,
+                        "registeredDeviceName" to device.deviceDisplayName,
+                        "activeSessionId" to newSessionId,
+                        "lastLoginAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                logSecurityEvent(
+                    userId = uid,
+                    userEmail = email,
+                    eventType = "DEVICE_BOUND",
+                    deviceId = device.deviceIdHash,
+                    deviceName = device.deviceDisplayName,
+                    details = "Device bound after admin reset authorization"
+                )
+                return Result.success(
+                    DeviceRegistrationOutcome.Verified(
+                        profile = profile.copy(
+                            registeredDeviceId = device.deviceIdHash,
+                            registeredDeviceName = device.deviceDisplayName,
+                            activeSessionId = newSessionId
+                        ),
+                        sessionId = newSessionId
+                    )
+                )
+            }
+
+            // Case B: Different device trying to log in -> STRICTLY DENY!
+            if (profile.registeredDeviceId != device.deviceIdHash) {
+                logSecurityEvent(
+                    userId = uid,
+                    userEmail = email,
+                    eventType = "DEVICE_MISMATCH_DENIED",
+                    deviceId = device.deviceIdHash,
+                    deviceName = device.deviceDisplayName,
+                    details = "Blocked login from unregistered device; account bound to ${profile.registeredDeviceName}"
+                )
+                return Result.success(
+                    DeviceRegistrationOutcome.DeviceMismatch(
+                        registeredDeviceName = profile.registeredDeviceName.ifBlank { "Registered Android Device" },
+                        registeredDeviceId = profile.registeredDeviceId,
+                        profile = profile
+                    )
+                )
+            }
+
+            // Case C: Matching registered device -> issue fresh single-session token
+            docRef.update(
+                mapOf(
+                    "activeSessionId" to newSessionId,
+                    "lastLoginAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            logSecurityEvent(
+                userId = uid,
+                userEmail = email,
+                eventType = "LOGIN_VERIFIED",
+                deviceId = device.deviceIdHash,
+                deviceName = device.deviceDisplayName,
+                details = "Single-device session verified"
+            )
+            Result.success(
+                DeviceRegistrationOutcome.Verified(
+                    profile = profile.copy(activeSessionId = newSessionId),
+                    sessionId = newSessionId
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/$uid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun completeStudentRegistration(
+        fullName: String,
+        phone: String,
+        programmePref: String,
+        device: DeviceIdentity,
+        isAdminAccount: Boolean
+    ): Result<DeviceRegistrationOutcome.Verified> {
+        val currentUser = auth.currentUser
+            ?: return Result.failure(IllegalStateException("Not authenticated"))
+        val uid = currentUser.uid
+        val email = currentUser.email.orEmpty().ifBlank { "$uid@edusangam.user" }
+        val cleanName = fullName.trim().take(120)
+        if (cleanName.isBlank()) {
+            return Result.failure(IllegalArgumentException("Full name is required."))
+        }
+        val sessionId = "sess_${UUID.randomUUID().toString().replace("-", "").take(24)}"
+        val role = if (isAdminAccount) "super_admin" else "student"
+
+        val payload = mapOf(
+            "userId" to uid,
+            "email" to email.take(200),
+            "fullName" to cleanName,
+            "phone" to phone.trim().take(30).takeIf { it.isNotBlank() },
+            "programmePref" to programmePref.trim().take(60).takeIf { it.isNotBlank() },
+            "role" to role,
+            "accountStatus" to "active",
+            "registeredDeviceId" to device.deviceIdHash,
+            "registeredDeviceName" to device.deviceDisplayName,
+            "activeSessionId" to sessionId,
+            "deviceResetCount" to 0L,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+            "lastLoginAt" to FieldValue.serverTimestamp()
+        ).filterValues { it != null }
+
+        return try {
+            db.collection("users").document(uid).set(payload).await()
+            logSecurityEvent(
+                userId = uid,
+                userEmail = email,
+                eventType = "DEVICE_BOUND",
+                deviceId = device.deviceIdHash,
+                deviceName = device.deviceDisplayName,
+                details = "Initial account registration and single-device binding completed"
+            )
+            val createdProfile = UserProfile(
+                id = uid,
+                userId = uid,
+                email = email,
+                fullName = cleanName,
+                phone = phone.trim().take(30),
+                programmePref = programmePref.trim().take(60),
+                role = role,
+                accountStatus = "active",
+                registeredDeviceId = device.deviceIdHash,
+                registeredDeviceName = device.deviceDisplayName,
+                activeSessionId = sessionId,
+                deviceResetCount = 0L
+            )
+            Result.success(DeviceRegistrationOutcome.Verified(createdProfile, sessionId))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "users/$uid")
+            Result.failure(e)
+        }
+    }
+
+    fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("users").document(userId).snapshots()
+                .map { snap ->
+                    if (snap.exists()) snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    else null
+                }
+                .logAndRethrow(OperationType.GET, "users/$userId", uid)
+        )
+    }
+
+    suspend fun updateOwnProfile(fullName: String, phone: String, programmePref: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val cleanName = fullName.trim().take(120)
+        if (cleanName.isBlank()) return Result.failure(IllegalArgumentException("Name cannot be empty."))
+        return try {
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "fullName" to cleanName,
+                    "phone" to phone.trim().take(30),
+                    "programmePref" to programmePref.trim().take(60),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/$uid")
+            Result.failure(e)
+        }
+    }
+
+    fun observeAllUsersForAdmin(): Flow<List<UserProfile>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("users").snapshots()
+                .map { snap ->
+                    snap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logAndRethrow(OperationType.LIST, "users", uid)
+        )
+    }
+
+    suspend fun setUserAccountStatus(targetUid: String, status: String): Result<Unit> {
+        val cleanUid = sanitizeId(targetUid)
+        return try {
+            requireUserId()
+            db.collection("users").document(cleanUid).update(
+                mapOf(
+                    "accountStatus" to status,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/$cleanUid")
+            Result.failure(e)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // DEVICE RESET REQUESTS & SECURITY LOGS
+    // -------------------------------------------------------------------------
+    suspend fun submitDeviceResetRequest(
+        currentDeviceId: String,
+        requestedDevice: DeviceIdentity,
+        reason: String
+    ): Result<Unit> {
+        val currentUser = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
+        val cleanReason = reason.trim().take(400)
+        if (cleanReason.length < 3) return Result.failure(IllegalArgumentException("Please enter a brief reason (at least 3 characters)."))
+        val reqId = "drr_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val email = currentUser.email.orEmpty().ifBlank { "${currentUser.uid}@edusangam.user" }
+        val payload = mapOf(
+            "userId" to currentUser.uid,
+            "userEmail" to email.take(200),
+            "currentDeviceId" to currentDeviceId.take(128).takeIf { it.isNotBlank() },
+            "requestedDeviceId" to requestedDevice.deviceIdHash,
+            "requestedDeviceName" to requestedDevice.deviceDisplayName,
+            "reason" to cleanReason,
+            "status" to "PENDING",
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        ).filterValues { it != null }
+
+        return try {
+            db.collection("device_reset_requests").document(reqId).set(payload).await()
+            logSecurityEvent(
+                userId = currentUser.uid,
+                userEmail = email,
+                eventType = "DEVICE_RESET_REQUESTED",
+                deviceId = requestedDevice.deviceIdHash,
+                deviceName = requestedDevice.deviceDisplayName,
+                details = "Requested device reset: $cleanReason".take(490)
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "device_reset_requests/$reqId")
+            Result.failure(e)
+        }
+    }
+
+    fun observeAllDeviceResetRequests(): Flow<List<DeviceResetRequest>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("device_reset_requests").snapshots()
+                .map { snap ->
+                    snap.toObjects(DeviceResetRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logAndRethrow(OperationType.LIST, "device_reset_requests", uid)
+        )
+    }
+
+    suspend fun authorizeDeviceReset(
+        targetUid: String,
+        targetEmail: String,
+        currentResetCount: Long,
+        requestId: String? = null
+    ): Result<Unit> {
+        val cleanUid = sanitizeId(targetUid)
+        return try {
+            val adminUid = requireUserId()
+            val batch = db.batch()
+            val userRef = db.collection("users").document(cleanUid)
+            batch.update(
+                userRef,
+                mapOf(
+                    "registeredDeviceId" to "",
+                    "registeredDeviceName" to "",
+                    "activeSessionId" to "",
+                    "deviceResetCount" to (currentResetCount + 1L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            if (!requestId.isNullOrBlank()) {
+                val reqRef = db.collection("device_reset_requests").document(requestId)
+                batch.update(
+                    reqRef,
+                    mapOf(
+                        "status" to "APPROVED",
+                        "reviewedBy" to adminUid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            logSecurityEvent(
+                userId = cleanUid,
+                userEmail = targetEmail.ifBlank { "$cleanUid@edusangam.user" },
+                eventType = "DEVICE_RESET_AUTHORIZED",
+                deviceId = "admin_reset",
+                deviceName = "Super Admin Console",
+                details = "Super Admin $adminUid authorized single-device reset"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/$cleanUid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun rejectDeviceResetRequest(requestId: String): Result<Unit> {
+        val cleanId = sanitizeId(requestId)
+        return try {
+            val adminUid = requireUserId()
+            db.collection("device_reset_requests").document(cleanId).update(
+                mapOf(
+                    "status" to "REJECTED",
+                    "reviewedBy" to adminUid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "device_reset_requests/$cleanId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun logSecurityEvent(
+        userId: String,
+        userEmail: String,
+        eventType: String,
+        deviceId: String,
+        deviceName: String,
+        details: String
+    ) {
+        val logId = "log_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+        val payload = mapOf(
+            "userId" to sanitizeId(userId),
+            "userEmail" to userEmail.ifBlank { "user@edusangam.app" }.take(200),
+            "eventType" to eventType,
+            "deviceId" to deviceId.take(128),
+            "deviceName" to deviceName.take(120),
+            "details" to details.take(500),
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+        runCatching {
+            db.collection("security_logs").document(logId).set(payload).await()
+        }.onFailure { e ->
+            if (e is CancellationException) throw e
+            handleFirestoreError(e, OperationType.CREATE, "security_logs/$logId")
+        }
+    }
+
+    fun observeSecurityLogs(forAdmin: Boolean): Flow<List<SecurityLog>> = flow {
+        val uid = requireUserId()
+        val query = if (forAdmin) {
+            db.collection("security_logs")
+        } else {
+            db.collection("security_logs").whereEqualTo("userId", uid)
+        }
+        emitAll(
+            query.snapshots()
+                .map { snap ->
+                    snap.toObjects(SecurityLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                        .take(100)
+                }
+                .logAndRethrow(OperationType.LIST, "security_logs", uid)
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // ACADEMIC CATALOG OBSERVATION (RULES-ALIGNED QUERIES)
+    // -------------------------------------------------------------------------
+    fun observeUniversities(includeHiddenForAdmin: Boolean): Flow<List<University>> = flow {
+        val uid = requireUserId()
+        val query = if (includeHiddenForAdmin) db.collection("universities")
+        else db.collection("universities").whereEqualTo("visible", true)
+        emitAll(
+            query.snapshots()
+                .map { snap ->
+                    snap.toObjects(University::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.sortOrder }
+                }
+                .logAndRethrow(OperationType.LIST, "universities", uid)
+        )
+    }
+
+    fun observeProgrammes(includeHiddenForAdmin: Boolean): Flow<List<Programme>> = flow {
+        val uid = requireUserId()
+        val query = if (includeHiddenForAdmin) db.collection("programmes")
+        else db.collection("programmes").whereEqualTo("visible", true)
+        emitAll(
+            query.snapshots()
+                .map { snap ->
+                    snap.toObjects(Programme::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.sortOrder }
+                }
+                .logAndRethrow(OperationType.LIST, "programmes", uid)
+        )
+    }
+
+    fun observeAcademicYears(includeHiddenForAdmin: Boolean): Flow<List<AcademicYear>> = flow {
+        val uid = requireUserId()
+        val query = if (includeHiddenForAdmin) db.collection("academic_years")
+        else db.collection("academic_years").whereEqualTo("visible", true)
+        emitAll(
+            query.snapshots()
+                .map { snap ->
+                    snap.toObjects(AcademicYear::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.yearNumber }
+                }
+                .logAndRethrow(OperationType.LIST, "academic_years", uid)
+        )
+    }
+
+    fun observeSemesters(includeHiddenForAdmin: Boolean): Flow<List<Semester>> = flow {
+        val uid = requireUserId()
+        val query = if (includeHiddenForAdmin) db.collection("semesters")
+        else db.collection("semesters").whereEqualTo("visible", true)
+        emitAll(
+            query.snapshots()
+                .map { snap ->
+                    snap.toObjects(Semester::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.semesterNumber }
+                }
+                .logAndRethrow(OperationType.LIST, "semesters", uid)
+        )
+    }
+
+    fun observeSubjects(includeHiddenForAdmin: Boolean): Flow<List<Subject>> = flow {
+        val uid = requireUserId()
+        val query = if (includeHiddenForAdmin) db.collection("subjects")
+        else db.collection("subjects").whereEqualTo("visible", true)
+        emitAll(
+            query.snapshots()
+                .map { snap ->
+                    snap.toObjects(Subject::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.name.lowercase() }
+                }
+                .logAndRethrow(OperationType.LIST, "subjects", uid)
+        )
+    }
+
+    fun observeStudyMaterials(includeUnpublishedForAdmin: Boolean): Flow<List<StudyMaterial>> = flow {
+        val uid = requireUserId()
+        val query = if (includeUnpublishedForAdmin) db.collection("study_materials")
+        else db.collection("study_materials").whereEqualTo("published", true)
+        emitAll(
+            query.snapshots()
+                .map { snap ->
+                    snap.toObjects(StudyMaterial::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logAndRethrow(OperationType.LIST, "study_materials", uid)
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // SUPER ADMIN ACADEMIC STRUCTURE INITIALIZER & CMS CRUD
+    // (Seeds ONLY University of Allahabad, BA & B.Sc. Years/Semesters + Coming Soon placeholders;
+    //  ZERO invented subjects or fake syllabus PDFs!)
+    // -------------------------------------------------------------------------
+    suspend fun initializeFirstReleaseStructure(): Result<Unit> {
+        return try {
+            requireUserId()
+            // 1. Universities (ONLY University of Allahabad active!)
+            val uoaData = mapOf(
+                "name" to "University of Allahabad",
+                "location" to "Prayagraj, Uttar Pradesh, India",
+                "description" to "First-release official partner syllabus structure for Bachelor of Arts (BA) and Bachelor of Science (B.Sc.) students.",
+                "active" to true,
+                "comingSoon" to false,
+                "visible" to true,
+                "sortOrder" to 1L,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("universities").document(EduSangamConstants.UOA_UNIVERSITY_ID).set(uoaData).await()
+
+            val comingSoonUniversities = listOf(
+                Triple("univ_bhu", "Banaras Hindu University (BHU)", "Varanasi, Uttar Pradesh, India"),
+                Triple("univ_lu", "University of Lucknow", "Lucknow, Uttar Pradesh, India"),
+                Triple("univ_du", "University of Delhi", "New Delhi, India")
+            )
+            comingSoonUniversities.forEachIndexed { idx, (id, name, loc) ->
+                db.collection("universities").document(id).set(
+                    mapOf(
+                        "name" to name,
+                        "location" to loc,
+                        "description" to EduSangamConstants.COMING_SOON_TEXT,
+                        "active" to false,
+                        "comingSoon" to true,
+                        "visible" to true,
+                        "sortOrder" to (idx + 2L),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            // 2. Programmes under University of Allahabad (ONLY BA & B.Sc. active!)
+            val programmes = listOf(
+                mapOf(
+                    "id" to EduSangamConstants.PROG_BA_ID,
+                    "name" to "Bachelor of Arts (BA)",
+                    "shortCode" to "BA",
+                    "description" to "Undergraduate Humanities, Social Sciences & Languages programme at University of Allahabad.",
+                    "active" to true,
+                    "comingSoon" to false,
+                    "sortOrder" to 1L
+                ),
+                mapOf(
+                    "id" to EduSangamConstants.PROG_BSC_ID,
+                    "name" to "Bachelor of Science (B.Sc.)",
+                    "shortCode" to "B.Sc.",
+                    "description" to "Undergraduate Physical, Mathematical & Life Sciences programme at University of Allahabad.",
+                    "active" to true,
+                    "comingSoon" to false,
+                    "sortOrder" to 2L
+                ),
+                mapOf(
+                    "id" to "prog_uoa_bcom",
+                    "name" to "Bachelor of Commerce (B.Com.)",
+                    "shortCode" to "B.Com.",
+                    "description" to EduSangamConstants.COMING_SOON_TEXT,
+                    "active" to false,
+                    "comingSoon" to true,
+                    "sortOrder" to 3L
+                ),
+                mapOf(
+                    "id" to "prog_uoa_llb",
+                    "name" to "Bachelor of Laws (LL.B.)",
+                    "shortCode" to "LL.B.",
+                    "description" to EduSangamConstants.COMING_SOON_TEXT,
+                    "active" to false,
+                    "comingSoon" to true,
+                    "sortOrder" to 4L
+                )
+            )
+            for (p in programmes) {
+                val progId = p["id"] as String
+                db.collection("programmes").document(progId).set(
+                    mapOf(
+                        "universityId" to EduSangamConstants.UOA_UNIVERSITY_ID,
+                        "name" to p["name"]!!,
+                        "shortCode" to p["shortCode"]!!,
+                        "description" to p["description"]!!,
+                        "active" to p["active"]!!,
+                        "comingSoon" to p["comingSoon"]!!,
+                        "visible" to true,
+                        "sortOrder" to p["sortOrder"]!!,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            // 3. Separate Academic Years & Semesters for BA and B.Sc. (No subjects invented!)
+            val activeProgs = listOf(
+                EduSangamConstants.PROG_BA_ID to "ba",
+                EduSangamConstants.PROG_BSC_ID to "bsc"
+            )
+            for ((progId, prefix) in activeProgs) {
+                for (year in 1L..3L) {
+                    val yearId = "yr_${prefix}_$year"
+                    db.collection("academic_years").document(yearId).set(
+                        mapOf(
+                            "universityId" to EduSangamConstants.UOA_UNIVERSITY_ID,
+                            "programmeId" to progId,
+                            "name" to "Year $year",
+                            "yearNumber" to year,
+                            "visible" to true,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+
+                    val semStart = (year - 1) * 2 + 1
+                    for (semOffset in 0L..1L) {
+                        val semNum = semStart + semOffset
+                        val semId = "sem_${prefix}_$semNum"
+                        db.collection("semesters").document(semId).set(
+                            mapOf(
+                                "universityId" to EduSangamConstants.UOA_UNIVERSITY_ID,
+                                "programmeId" to progId,
+                                "academicYearId" to yearId,
+                                "name" to "Semester $semNum",
+                                "semesterNumber" to semNum,
+                                "visible" to true,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "universities")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveUniversity(
+        existingId: String?,
+        name: String,
+        location: String,
+        description: String,
+        active: Boolean,
+        comingSoon: Boolean,
+        visible: Boolean,
+        sortOrder: Long
+    ): Result<Unit> {
+        val id = existingId?.takeIf { it.isNotBlank() } ?: "univ_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+        return try {
+            requireUserId()
+            val ref = db.collection("universities").document(id)
+            if (existingId.isNullOrBlank()) {
+                ref.set(
+                    mapOf(
+                        "name" to name.trim().take(160),
+                        "location" to location.trim().take(160),
+                        "description" to description.trim().take(600),
+                        "active" to active,
+                        "comingSoon" to comingSoon,
+                        "visible" to visible,
+                        "sortOrder" to sortOrder.coerceIn(0L, 1000L),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.update(
+                    mapOf(
+                        "name" to name.trim().take(160),
+                        "location" to location.trim().take(160),
+                        "description" to description.trim().take(600),
+                        "active" to active,
+                        "comingSoon" to comingSoon,
+                        "visible" to visible,
+                        "sortOrder" to sortOrder.coerceIn(0L, 1000L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "universities/$id")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteUniversity(universityId: String): Result<Unit> = safeDelete("universities", universityId)
+
+    suspend fun saveProgramme(
+        existingId: String?,
+        universityId: String,
+        name: String,
+        shortCode: String,
+        description: String,
+        active: Boolean,
+        comingSoon: Boolean,
+        visible: Boolean,
+        sortOrder: Long
+    ): Result<Unit> {
+        val id = existingId?.takeIf { it.isNotBlank() } ?: "prog_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+        return try {
+            requireUserId()
+            val ref = db.collection("programmes").document(id)
+            if (existingId.isNullOrBlank()) {
+                ref.set(
+                    mapOf(
+                        "universityId" to universityId,
+                        "name" to name.trim().take(160),
+                        "shortCode" to shortCode.trim().take(24),
+                        "description" to description.trim().take(600),
+                        "active" to active,
+                        "comingSoon" to comingSoon,
+                        "visible" to visible,
+                        "sortOrder" to sortOrder.coerceIn(0L, 1000L),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.update(
+                    mapOf(
+                        "universityId" to universityId,
+                        "name" to name.trim().take(160),
+                        "shortCode" to shortCode.trim().take(24),
+                        "description" to description.trim().take(600),
+                        "active" to active,
+                        "comingSoon" to comingSoon,
+                        "visible" to visible,
+                        "sortOrder" to sortOrder.coerceIn(0L, 1000L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "programmes/$id")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteProgramme(programmeId: String): Result<Unit> = safeDelete("programmes", programmeId)
+
+    suspend fun saveAcademicYear(
+        existingId: String?,
+        universityId: String,
+        programmeId: String,
+        name: String,
+        yearNumber: Long,
+        visible: Boolean
+    ): Result<Unit> {
+        val id = existingId?.takeIf { it.isNotBlank() } ?: "yr_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+        return try {
+            requireUserId()
+            val ref = db.collection("academic_years").document(id)
+            if (existingId.isNullOrBlank()) {
+                ref.set(
+                    mapOf(
+                        "universityId" to universityId,
+                        "programmeId" to programmeId,
+                        "name" to name.trim().take(80),
+                        "yearNumber" to yearNumber.coerceIn(1L, 10L),
+                        "visible" to visible,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.update(
+                    mapOf(
+                        "name" to name.trim().take(80),
+                        "yearNumber" to yearNumber.coerceIn(1L, 10L),
+                        "visible" to visible,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "academic_years/$id")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveSemester(
+        existingId: String?,
+        universityId: String,
+        programmeId: String,
+        academicYearId: String,
+        name: String,
+        semesterNumber: Long,
+        visible: Boolean
+    ): Result<Unit> {
+        val id = existingId?.takeIf { it.isNotBlank() } ?: "sem_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+        return try {
+            requireUserId()
+            val ref = db.collection("semesters").document(id)
+            if (existingId.isNullOrBlank()) {
+                ref.set(
+                    mapOf(
+                        "universityId" to universityId,
+                        "programmeId" to programmeId,
+                        "academicYearId" to academicYearId,
+                        "name" to name.trim().take(80),
+                        "semesterNumber" to semesterNumber.coerceIn(1L, 20L),
+                        "visible" to visible,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.update(
+                    mapOf(
+                        "name" to name.trim().take(80),
+                        "semesterNumber" to semesterNumber.coerceIn(1L, 20L),
+                        "visible" to visible,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "semesters/$id")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveSubject(
+        existingId: String?,
+        universityId: String,
+        programmeId: String,
+        academicYearId: String,
+        semesterId: String,
+        name: String,
+        subjectCode: String,
+        description: String,
+        visible: Boolean
+    ): Result<Unit> {
+        val id = existingId?.takeIf { it.isNotBlank() } ?: "sub_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+        return try {
+            requireUserId()
+            val ref = db.collection("subjects").document(id)
+            if (existingId.isNullOrBlank()) {
+                ref.set(
+                    mapOf(
+                        "universityId" to universityId,
+                        "programmeId" to programmeId,
+                        "academicYearId" to academicYearId,
+                        "semesterId" to semesterId,
+                        "name" to name.trim().take(160),
+                        "subjectCode" to subjectCode.trim().take(40),
+                        "description" to description.trim().take(600),
+                        "visible" to visible,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.update(
+                    mapOf(
+                        "name" to name.trim().take(160),
+                        "subjectCode" to subjectCode.trim().take(40),
+                        "description" to description.trim().take(600),
+                        "visible" to visible,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "subjects/$id")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSubject(subjectId: String): Result<Unit> = safeDelete("subjects", subjectId)
+
+    // -------------------------------------------------------------------------
+    // SUPER ADMIN PRIVATE PDF VAULT UPLOAD, REPLACE, EDIT & DELETE
+    // -------------------------------------------------------------------------
+    suspend fun uploadOrReplaceStudyMaterialPdf(
+        existingMaterialId: String?,
+        universityId: String,
+        programmeId: String,
+        academicYearId: String,
+        semesterId: String,
+        subjectId: String,
+        title: String,
+        description: String,
+        priceInr: Long,
+        published: Boolean,
+        pdfBundle: ValidatedPdfBundle
+    ): Result<String> {
+        val materialId = existingMaterialId?.takeIf { it.isNotBlank() }
+            ?: "mat_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+        return try {
+            val adminUid = requireUserId()
+            val adminEmail = auth.currentUser?.email.orEmpty().ifBlank { "admin@edusangam.app" }
+
+            // Delete old chunks if replacing an existing PDF
+            if (!existingMaterialId.isNullOrBlank()) {
+                val oldChunks = db.collection("pdf_vault").document(materialId)
+                    .collection("chunks").get().await()
+                for (doc in oldChunks.documents) {
+                    doc.reference.delete().await()
+                }
+            }
+
+            // Write new Base64 chunks into private Firestore vault
+            pdfBundle.base64Chunks.forEachIndexed { idx, chunkBase64 ->
+                db.collection("pdf_vault").document(materialId)
+                    .collection("chunks").document("chunk_$idx")
+                    .set(
+                        mapOf(
+                            "materialId" to materialId,
+                            "chunkIndex" to idx.toLong(),
+                            "payloadBase64" to chunkBase64,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+            }
+
+            val ref = db.collection("study_materials").document(materialId)
+            if (existingMaterialId.isNullOrBlank()) {
+                ref.set(
+                    mapOf(
+                        "universityId" to universityId,
+                        "programmeId" to programmeId,
+                        "academicYearId" to academicYearId,
+                        "semesterId" to semesterId,
+                        "subjectId" to subjectId,
+                        "title" to title.trim().take(200),
+                        "description" to description.trim().take(1000),
+                        "priceInr" to priceInr.coerceIn(1L, 100000L),
+                        "pageCount" to pdfBundle.pageCount.toLong().coerceAtLeast(1L),
+                        "fileSizeBytes" to pdfBundle.fileSizeBytes.coerceAtLeast(1L),
+                        "chunkCount" to pdfBundle.base64Chunks.size.toLong().coerceAtLeast(1L),
+                        "sha256Checksum" to pdfBundle.sha256Checksum,
+                        "published" to published,
+                        "uploadedBy" to adminUid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.update(
+                    mapOf(
+                        "title" to title.trim().take(200),
+                        "description" to description.trim().take(1000),
+                        "priceInr" to priceInr.coerceIn(1L, 100000L),
+                        "pageCount" to pdfBundle.pageCount.toLong().coerceAtLeast(1L),
+                        "fileSizeBytes" to pdfBundle.fileSizeBytes.coerceAtLeast(1L),
+                        "chunkCount" to pdfBundle.base64Chunks.size.toLong().coerceAtLeast(1L),
+                        "sha256Checksum" to pdfBundle.sha256Checksum,
+                        "published" to published,
+                        "uploadedBy" to adminUid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            logSecurityEvent(
+                userId = adminUid,
+                userEmail = adminEmail,
+                eventType = "PDF_UPLOADED",
+                deviceId = "admin_console",
+                deviceName = "Super Admin Console",
+                details = "${if (existingMaterialId == null) "Uploaded" else "Replaced"} PDF '$title' (₹$priceInr, ${pdfBundle.pageCount} pages)"
+            )
+            Result.success(materialId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "study_materials/$materialId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateStudyMaterialMetadata(
+        materialId: String,
+        title: String,
+        description: String,
+        priceInr: Long,
+        published: Boolean
+    ): Result<Unit> {
+        val cleanId = sanitizeId(materialId)
+        return try {
+            requireUserId()
+            db.collection("study_materials").document(cleanId).update(
+                mapOf(
+                    "title" to title.trim().take(200),
+                    "description" to description.trim().take(1000),
+                    "priceInr" to priceInr.coerceIn(1L, 100000L),
+                    "published" to published,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "study_materials/$cleanId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteStudyMaterialAndVault(materialId: String): Result<Unit> {
+        val cleanId = sanitizeId(materialId)
+        return try {
+            requireUserId()
+            val chunks = db.collection("pdf_vault").document(cleanId).collection("chunks").get().await()
+            for (doc in chunks.documents) {
+                doc.reference.delete().await()
+            }
+            db.collection("study_materials").document(cleanId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "study_materials/$cleanId")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Fetches authorized PDF chunks via deterministic single-document get() calls.
+     * Backend firestore.rules strictly verifies that the caller is Super Admin OR holds
+     * a VERIFIED purchase specifically for this materialId!
+     */
+    suspend fun fetchAuthorizedPdfChunks(materialId: String, chunkCount: Long): Result<List<String>> {
+        val cleanId = sanitizeId(materialId)
+        return try {
+            requireUserId()
+            val chunks = mutableListOf<String>()
+            val count = chunkCount.coerceIn(1L, 120L).toInt()
+            for (i in 0 until count) {
+                val doc = db.collection("pdf_vault").document(cleanId)
+                    .collection("chunks").document("chunk_$i")
+                    .get().await()
+                if (!doc.exists()) {
+                    return Result.failure(IllegalStateException("Protected PDF chunk #$i is missing from vault."))
+                }
+                val payload = doc.getString("payloadBase64")
+                    ?: return Result.failure(IllegalStateException("Corrupted PDF payload chunk #$i."))
+                chunks.add(payload)
+            }
+            Result.success(chunks)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "pdf_vault/$cleanId/chunks")
+            Result.failure(e)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // INDIVIDUAL PURCHASES, TRANSACTIONS & GATEWAY CONFIGURATION
+    // -------------------------------------------------------------------------
+    fun observeUserPurchases(userId: String): Flow<List<UserPurchase>> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("users").document(userId).collection("purchases")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(UserPurchase::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { it.status == "VERIFIED" }
+                        .sortedByDescending { it.purchasedAt ?: Timestamp(0, 0) }
+                }
+                .logAndRethrow(OperationType.LIST, "users/$userId/purchases", uid)
+        )
+    }
+
+    fun observeTransactions(forAdmin: Boolean): Flow<List<PaymentTransaction>> = flow {
+        val uid = requireUserId()
+        val query = if (forAdmin) {
+            db.collection("transactions")
+        } else {
+            db.collection("transactions").whereEqualTo("userId", uid)
+        }
+        emitAll(
+            query.snapshots()
+                .map { snap ->
+                    snap.toObjects(PaymentTransaction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .logAndRethrow(OperationType.LIST, "transactions", uid)
+        )
+    }
+
+    fun observePaymentGatewayConfig(): Flow<PaymentGatewayConfig> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("app_config").document(EduSangamConstants.PAYMENT_CONFIG_DOC_ID)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(PaymentGatewayConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?: PaymentGatewayConfig()
+                    } else {
+                        PaymentGatewayConfig()
+                    }
+                }
+                .logAndRethrow(OperationType.GET, "app_config/${EduSangamConstants.PAYMENT_CONFIG_DOC_ID}", uid)
+        )
+    }
+
+    suspend fun savePaymentGatewayConfig(
+        merchantName: String,
+        upiMerchantHandle: String,
+        qrImageBase64: String,
+        paymentInstructions: String,
+        enabled: Boolean
+    ): Result<Unit> {
+        val path = "app_config/${EduSangamConstants.PAYMENT_CONFIG_DOC_ID}"
+        return try {
+            requireUserId()
+            val payload = mapOf(
+                "providerName" to "UPI & QR Scanner",
+                "merchantName" to merchantName.trim().ifBlank { "EDUSANGAM" }.take(120),
+                "publicKeyId" to "",
+                "orderCreationUrl" to "",
+                "verificationApiUrl" to "",
+                "upiMerchantHandle" to upiMerchantHandle.trim().take(120),
+                "qrImageBase64" to qrImageBase64.trim().take(340_000),
+                "paymentInstructions" to paymentInstructions.trim().take(400),
+                "currency" to "INR",
+                "enabled" to enabled,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("app_config").document(EduSangamConstants.PAYMENT_CONFIG_DOC_ID).set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Initiates a unique PENDING UPI transaction after verifying the user does NOT already own this PDF
+     * (duplicate payment prevention).
+     */
+    suspend fun createPendingTransaction(
+        material: StudyMaterial,
+        subjectName: String,
+        programmeName: String,
+        gatewayProvider: String = "UPI & QR Scanner"
+    ): Result<String> {
+        val currentUser = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
+        val uid = currentUser.uid
+        val email = currentUser.email.orEmpty().ifBlank { "$uid@edusangam.user" }
+
+        return try {
+            // Duplicate purchase prevention check
+            val existingPurchase = db.collection("users").document(uid)
+                .collection("purchases").document(material.id).get().await()
+            if (existingPurchase.exists() && existingPurchase.getString("status") == "VERIFIED") {
+                return Result.failure(IllegalStateException("DUPLICATE_PURCHASE: You already own this PDF in My Library."))
+            }
+
+            val txnId = "TXN_EDS_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6).uppercase()}"
+            val payload = mapOf(
+                "userId" to uid,
+                "userEmail" to email.take(200),
+                "materialId" to material.id,
+                "materialTitle" to material.title.take(200),
+                "subjectName" to subjectName.take(160),
+                "programmeName" to programmeName.take(160),
+                "amountInr" to material.priceInr,
+                "currency" to "INR",
+                "gatewayProvider" to gatewayProvider.ifBlank { "UPI & QR Scanner" }.take(80),
+                "status" to "PENDING",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("transactions").document(txnId).set(payload).await()
+            Result.success(txnId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "transactions")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitPaymentReferenceForVerification(
+        transactionId: String,
+        gatewayReference: String
+    ): Result<Unit> {
+        val cleanTxn = sanitizeId(transactionId)
+        val cleanRef = gatewayReference.trim().take(160)
+        if (cleanRef.length < 6) {
+            return Result.failure(IllegalArgumentException("Please enter your valid UPI UTR / Transaction Reference Number (at least 6 characters)."))
+        }
+        return try {
+            requireUserId()
+            db.collection("transactions").document(cleanTxn).update(
+                mapOf(
+                    "status" to "VERIFICATION_SUBMITTED",
+                    "gatewayReference" to cleanRef,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "transactions/$cleanTxn")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun cancelPendingTransaction(transactionId: String, reason: String): Result<Unit> {
+        val cleanTxn = sanitizeId(transactionId)
+        return try {
+            requireUserId()
+            db.collection("transactions").document(cleanTxn).update(
+                mapOf(
+                    "status" to "CANCELLED",
+                    "failureReason" to reason.take(400),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "transactions/$cleanTxn")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Super Admin verifies settled payment and unlocks ONLY the single purchased PDF for that user.
+     */
+    suspend fun adminVerifyTransactionAndUnlockPdf(txn: PaymentTransaction): Result<Unit> {
+        return try {
+            val adminUid = requireUserId()
+            val batch = db.batch()
+            val txnRef = db.collection("transactions").document(txn.id)
+            batch.update(
+                txnRef,
+                mapOf(
+                    "status" to "VERIFIED",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            val purchaseRef = db.collection("users").document(txn.userId)
+                .collection("purchases").document(txn.materialId)
+            batch.set(
+                purchaseRef,
+                mapOf(
+                    "userId" to txn.userId,
+                    "materialId" to txn.materialId,
+                    "materialTitle" to txn.materialTitle.take(200),
+                    "subjectName" to txn.subjectName.take(160),
+                    "programmeName" to txn.programmeName.take(160),
+                    "transactionId" to txn.id,
+                    "amountInr" to txn.amountInr,
+                    "status" to "VERIFIED",
+                    "verifiedBy" to adminUid,
+                    "purchasedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            logSecurityEvent(
+                userId = txn.userId,
+                userEmail = txn.userEmail,
+                eventType = "PAYMENT_VERIFIED",
+                deviceId = "admin_console",
+                deviceName = "Super Admin Console",
+                details = "Verified ${txn.id} (₹${txn.amountInr}) and unlocked PDF ${txn.materialId}"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "transactions/${txn.id}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminRejectTransaction(transactionId: String, reason: String): Result<Unit> {
+        val cleanId = sanitizeId(transactionId)
+        return try {
+            requireUserId()
+            db.collection("transactions").document(cleanId).update(
+                mapOf(
+                    "status" to "FAILED",
+                    "failureReason" to reason.trim().ifBlank { "Payment verification failed." }.take(400),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "transactions/$cleanId")
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun safeDelete(collection: String, docId: String): Result<Unit> {
+        val cleanId = sanitizeId(docId)
+        return try {
+            requireUserId()
+            db.collection(collection).document(cleanId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "$collection/$cleanId")
+            Result.failure(e)
+        }
+    }
+}
