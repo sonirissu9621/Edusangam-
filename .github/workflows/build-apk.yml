@@ -35,10 +35,16 @@ jobs:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
+            echo "Using debug.keystore from GitHub Secret"
           elif [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
+            echo "Using debug.keystore from repo root debug.keystore.base64"
+          elif [ -f app/debug.keystore.base64 ]; then
+            tr -d '[:space:]' < app/debug.keystore.base64 | base64 -d > debug.keystore
+            echo "Using debug.keystore from app/debug.keystore.base64"
           else
+            echo "WARNING: debug.keystore.base64 not found! Generating temporary keystore (Google Sign-In SHA-1 will NOT match Firebase)."
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -49,6 +55,7 @@ jobs:
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
+          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1|SHA256" || true
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4

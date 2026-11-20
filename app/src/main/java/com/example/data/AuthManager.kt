@@ -105,6 +105,22 @@ object AuthManager {
         }
     }
 
+    private fun getAppSigningSha1Prefix(context: Context): String {
+        return runCatching {
+            val pm = context.packageManager
+            val signatures = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+                    .signingInfo?.apkContentsSigners
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNATURES).signatures
+            }
+            val certBytes = signatures?.firstOrNull()?.toByteArray() ?: return "unknown"
+            val digest = java.security.MessageDigest.getInstance("SHA-1").digest(certBytes)
+            digest.joinToString(":") { "%02X".format(it) }.take(11)
+        }.getOrDefault("unknown")
+    }
+
     /**
      * Interactive Google Sign-In using a single GetSignInWithGoogleOption request.
      */
@@ -113,7 +129,7 @@ object AuthManager {
         scope: CoroutineScope,
         onAuthSuccess: () -> Unit,
         onAuthError: (String) -> Unit,
-        onAuthCancelled: () -> Unit
+        onAuthCancelled: (String?) -> Unit
     ) {
         if (FirebaseApp.getApps(context).isEmpty()) {
             onAuthError("Firebase config (google-services.json) is not bundled in this APK build. Use Guest mode to preview or add google-services.json to enable Google Sign-In.")
@@ -148,10 +164,26 @@ object AuthManager {
                 }
             } catch (e: GetCredentialCancellationException) {
                 Log.w(AUTH_TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-                onAuthCancelled()
+                val sha1Prefix = getAppSigningSha1Prefix(context)
+                val rawMsg = e.message?.trim().orEmpty()
+                val hint = if (sha1Prefix != "37:8B:A1:62") {
+                    "APK signing key mismatch (SHA1: $sha1Prefix… != 37:8B:A1:62…). Make sure debug.keystore.base64 is in your GitHub repo and install the latest APK build."
+                } else if (rawMsg.isNotBlank() && !rawMsg.contains("cancelled by the user", ignoreCase = true)) {
+                    "Google Sign-In dismissed: $rawMsg"
+                } else {
+                    null
+                }
+                onAuthCancelled(hint)
             } catch (e: Exception) {
                 Log.e(AUTH_TAG, "Google Sign-In failed", e)
-                onAuthError(e.localizedMessage ?: "Sign-in failed. Please try again.")
+                val sha1Prefix = getAppSigningSha1Prefix(context)
+                val baseMsg = e.localizedMessage ?: "Sign-in failed. Please try again."
+                val fullMsg = if (sha1Prefix != "37:8B:A1:62") {
+                    "$baseMsg (APK SHA1: $sha1Prefix… does not match Firebase debug.keystore 37:8B:A1:62…)"
+                } else {
+                    baseMsg
+                }
+                onAuthError(fullMsg)
             }
         }
     }

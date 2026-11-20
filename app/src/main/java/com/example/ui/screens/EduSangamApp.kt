@@ -25,6 +25,7 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -109,17 +110,23 @@ fun EduSangamApp(auth: FirebaseAuth? = null) {
 
     var splashDone by remember { mutableStateOf(false) }
     var unauthView by remember { mutableStateOf(UnauthView.LOGIN) }
-    val currentUserFlow = remember(resolvedAuth) {
-        resolvedAuth?.authStateFlow() ?: flowOf(null)
+    var currentUser by remember(resolvedAuth) { mutableStateOf(resolvedAuth?.currentUser) }
+
+    DisposableEffect(resolvedAuth) {
+        val authInstance = resolvedAuth ?: return@DisposableEffect onDispose {}
+        val listener = FirebaseAuth.AuthStateListener { a ->
+            currentUser = a.currentUser
+        }
+        authInstance.addAuthStateListener(listener)
+        onDispose { authInstance.removeAuthStateListener(listener) }
     }
-    val currentUser by currentUserFlow.collectAsStateWithLifecycle(initialValue = resolvedAuth?.currentUser)
 
     // Attempt silent Google auto-sign-in once during Splash
     LaunchedEffect(resolvedAuth) {
         if (resolvedAuth != null) {
             AuthManager.attemptAutoSignIn(
                 context = context,
-                onAuthSuccess = {},
+                onAuthSuccess = { currentUser = resolvedAuth.currentUser },
                 onUnauthenticated = {},
                 scope = scope
             )
@@ -136,7 +143,7 @@ fun EduSangamApp(auth: FirebaseAuth? = null) {
         // Unauthenticated flow — ZERO Firestore listeners instantiated here!
         when (unauthView) {
             UnauthView.LOGIN -> LoginScreen(
-                onAuthSuccess = {},
+                onAuthSuccess = { currentUser = resolvedAuth?.currentUser },
                 onContinueAsGuest = { unauthView = UnauthView.GUEST_APP },
                 onNavigateToRegistration = { unauthView = UnauthView.REGISTRATION },
                 onNavigateToForgotPassword = { unauthView = UnauthView.FORGOT_PASSWORD },
@@ -146,7 +153,7 @@ fun EduSangamApp(auth: FirebaseAuth? = null) {
             UnauthView.REGISTRATION -> RegistrationScreen(
                 isAlreadySignedInWithGoogle = false,
                 deviceDisplayName = deviceIdentity.deviceDisplayName,
-                onGoogleSignUpSuccess = {},
+                onGoogleSignUpSuccess = { currentUser = resolvedAuth?.currentUser },
                 onBack = { unauthView = UnauthView.LOGIN }
             )
 
@@ -158,7 +165,7 @@ fun EduSangamApp(auth: FirebaseAuth? = null) {
                 isSignedIn = false,
                 isSuperAdmin = false,
                 currentEmail = null,
-                onAuthSuccess = {},
+                onAuthSuccess = { currentUser = resolvedAuth?.currentUser },
                 onOpenAdminDashboard = {},
                 onSignOut = {},
                 onBack = { unauthView = UnauthView.LOGIN }

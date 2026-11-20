@@ -274,8 +274,9 @@ fun LoginScreen(
                                     isLoading = false
                                     errorText = msg
                                 },
-                                onAuthCancelled = {
+                                onAuthCancelled = { hint ->
                                     isLoading = false
+                                    if (!hint.isNullOrBlank()) errorText = hint
                                 }
                             )
                         },
@@ -486,7 +487,10 @@ fun RegistrationScreen(
                                         authLoading = false
                                         authError = msg
                                     },
-                                    onAuthCancelled = { authLoading = false }
+                                    onAuthCancelled = { hint ->
+                                        authLoading = false
+                                        if (!hint.isNullOrBlank()) authError = hint
+                                    }
                                 )
                             },
                             enabled = !authLoading,
@@ -801,7 +805,10 @@ fun SuperAdminLoginScreen(
                                         isLoading = false
                                         errorMsg = msg
                                     },
-                                    onAuthCancelled = { isLoading = false }
+                                    onAuthCancelled = { hint ->
+                                        isLoading = false
+                                        if (!hint.isNullOrBlank()) errorMsg = hint
+                                    }
                                 )
                             },
                             enabled = !isLoading,
