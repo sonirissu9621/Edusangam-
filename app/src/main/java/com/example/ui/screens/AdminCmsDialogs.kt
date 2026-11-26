@@ -210,23 +210,43 @@ fun AdminProgrammeDialog(
 
 @Composable
 fun AdminAcademicYearDialog(
+    existing: AcademicYear? = null,
     programmes: List<Programme>,
     onDismiss: () -> Unit,
     onSave: (universityId: String, programmeId: String, name: String, yearNumber: Long, visible: Boolean) -> Unit
 ) {
-    var selectedProg by remember { mutableStateOf(programmes.firstOrNull { it.active } ?: programmes.firstOrNull()) }
-    var name by remember { mutableStateOf("Year 1") }
-    var yearNum by remember { mutableStateOf("1") }
-    var visible by remember { mutableStateOf(true) }
+    var selectedProg by remember {
+        mutableStateOf(
+            programmes.firstOrNull { it.id == existing?.programmeId }
+                ?: programmes.firstOrNull { it.active }
+                ?: programmes.firstOrNull()
+        )
+    }
+    var name by remember { mutableStateOf(existing?.name ?: "Year 1") }
+    var yearNum by remember { mutableStateOf((existing?.yearNumber ?: 1L).toString()) }
+    var visible by remember { mutableStateOf(existing?.visible ?: true) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add Academic Year") },
+        title = { Text(if (existing == null) "Add Academic Year" else "Edit Academic Year") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 AdminDropdownSelector("Programme", programmes, selectedProg, { "${it.name} (${it.shortCode})" }) { selectedProg = it }
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Year Label (e.g., Year 1) *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = yearNum, onValueChange = { yearNum = it.filter(Char::isDigit) }, label = { Text("Year Number (1–10)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Year Label (e.g., Year 1 / Part I) *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = yearNum,
+                    onValueChange = { yearNum = it.filter(Char::isDigit) },
+                    label = { Text("Year Number (1–10)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 SwitchRow("Visible in App", visible) { visible = it }
             }
         },
@@ -243,28 +263,53 @@ fun AdminAcademicYearDialog(
 
 @Composable
 fun AdminSemesterDialog(
+    existing: Semester? = null,
     programmes: List<Programme>,
     years: List<AcademicYear>,
     onDismiss: () -> Unit,
     onSave: (universityId: String, programmeId: String, yearId: String, name: String, semesterNumber: Long, visible: Boolean) -> Unit
 ) {
-    var selectedProg by remember { mutableStateOf(programmes.firstOrNull { it.active } ?: programmes.firstOrNull()) }
+    var selectedProg by remember {
+        mutableStateOf(
+            programmes.firstOrNull { it.id == existing?.programmeId }
+                ?: programmes.firstOrNull { it.active }
+                ?: programmes.firstOrNull()
+        )
+    }
     val filteredYears = years.filter { it.programmeId == selectedProg?.id }
-    var selectedYear by remember(selectedProg?.id) { mutableStateOf(filteredYears.firstOrNull()) }
-    var name by remember { mutableStateOf("Semester 1") }
-    var semNum by remember { mutableStateOf("1") }
-    var visible by remember { mutableStateOf(true) }
+    var selectedYear by remember(selectedProg?.id) {
+        mutableStateOf(
+            filteredYears.firstOrNull { it.id == existing?.academicYearId }
+                ?: filteredYears.firstOrNull()
+        )
+    }
+    var name by remember { mutableStateOf(existing?.name ?: "Semester 1") }
+    var semNum by remember { mutableStateOf((existing?.semesterNumber ?: 1L).toString()) }
+    var visible by remember { mutableStateOf(existing?.visible ?: true) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add Semester") },
+        title = { Text(if (existing == null) "Add Semester / Term" else "Edit Semester / Term") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                AdminDropdownSelector("Programme", programmes, selectedProg, { it.name }) { selectedProg = it }
+                AdminDropdownSelector("Programme", programmes, selectedProg, { "${it.name} (${it.shortCode})" }) { selectedProg = it }
                 AdminDropdownSelector("Academic Year", filteredYears, selectedYear, { it.name }) { selectedYear = it }
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Semester Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = semNum, onValueChange = { semNum = it.filter(Char::isDigit) }, label = { Text("Semester Number") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
-                SwitchRow("Visible in App", visible) { visible = it }
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Semester / Term Label (e.g., Semester 1 or Annual) *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = semNum,
+                    onValueChange = { semNum = it.filter(Char::isDigit) },
+                    label = { Text("Order / Number (1–20)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                SwitchRow("Visible to Students", visible) { visible = it }
             }
         },
         confirmButton = {

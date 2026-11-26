@@ -25,6 +25,11 @@ object UpiQrManager {
     private const val MAX_QR_DIMENSION_PX = 720
     private const val MAX_QR_BASE64_LENGTH = 330_000
 
+    data class UpiIntentResult(
+        val status: String?,
+        val utrOrRef: String?
+    )
+
     fun buildUpiPaymentUri(
         upiId: String,
         merchantName: String,
@@ -34,13 +39,16 @@ object UpiQrManager {
     ): Uri {
         val cleanUpi = upiId.trim()
         val cleanMerchant = merchantName.trim().ifBlank { "EDUSANGAM" }.take(60)
-        val cleanNote = note.replace(Regex("[^a-zA-Z0-9 ._-]"), " ")
+        val shortOrder = transactionId.replace(Regex("[^a-zA-Z0-9]"), "").takeLast(8)
+        val rawNote = if (shortOrder.isNotBlank()) "$note $shortOrder" else note
+        val cleanNote = rawNote.replace(Regex("[^a-zA-Z0-9 ._-]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
             .ifBlank { "EDUSANGAM Study Material" }
             .take(50)
-        val cleanTxn = transactionId.replace(Regex("[^a-zA-Z0-9_-]"), "").take(35)
 
+        // Note: Passing standard pa, pn, am, cu=INR, tn without an unsigned `tr`
+        // ensures GPay, PhonePe, Paytm & BHIM reliably pre-fill the exact PDF price.
         return Uri.Builder()
             .scheme("upi")
             .authority("pay")
@@ -48,9 +56,30 @@ object UpiQrManager {
             .appendQueryParameter("pn", cleanMerchant)
             .appendQueryParameter("am", "$amountInr.00")
             .appendQueryParameter("cu", "INR")
-            .appendQueryParameter("tr", cleanTxn)
             .appendQueryParameter("tn", cleanNote)
             .build()
+    }
+
+    /**
+     * Parses the key=value&... response string returned by Indian UPI apps via Activity Result,
+     * extracting Status and ApprovalRefNo / txnRef (12-digit UTR when provided by the UPI app).
+     */
+    fun parseUpiActivityResponse(response: String?): UpiIntentResult {
+        if (response.isNullOrBlank()) return UpiIntentResult(null, null)
+        val params = response.split("&").mapNotNull { pair ->
+            val idx = pair.indexOf('=')
+            if (idx <= 0) null
+            else pair.substring(0, idx).trim().lowercase() to Uri.decode(pair.substring(idx + 1).trim())
+        }.toMap()
+
+        val status = params["status"]?.uppercase()
+        val approvalRef = params["approvalrefno"]?.takeIf { it.length >= 6 && !it.equals("null", true) }
+        val txnRef = params["txnref"]?.takeIf { it.length >= 6 && !it.equals("null", true) }
+        val txnId = params["txnid"]?.takeIf { it.length >= 6 && !it.equals("null", true) }
+        return UpiIntentResult(
+            status = status,
+            utrOrRef = approvalRef ?: txnRef ?: txnId
+        )
     }
 
     fun generateQrBitmap(content: String, sizePx: Int = 600): Bitmap? {

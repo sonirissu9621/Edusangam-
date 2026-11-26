@@ -953,6 +953,8 @@ class EduSangamRepository(
             } else {
                 ref.update(
                     mapOf(
+                        "universityId" to universityId,
+                        "programmeId" to programmeId,
                         "name" to name.trim().take(80),
                         "yearNumber" to yearNumber.coerceIn(1L, 10L),
                         "visible" to visible,
@@ -968,6 +970,8 @@ class EduSangamRepository(
             Result.failure(e)
         }
     }
+
+    suspend fun deleteAcademicYear(yearId: String): Result<Unit> = safeDelete("academic_years", yearId)
 
     suspend fun saveSemester(
         existingId: String?,
@@ -998,6 +1002,9 @@ class EduSangamRepository(
             } else {
                 ref.update(
                     mapOf(
+                        "universityId" to universityId,
+                        "programmeId" to programmeId,
+                        "academicYearId" to academicYearId,
                         "name" to name.trim().take(80),
                         "semesterNumber" to semesterNumber.coerceIn(1L, 20L),
                         "visible" to visible,
@@ -1010,6 +1017,105 @@ class EduSangamRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "semesters/$id")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSemester(semesterId: String): Result<Unit> = safeDelete("semesters", semesterId)
+
+    /**
+     * Switches a programme between Semester-Wise (Semesters 1–6) and Annual / Year-Wise (1 term per year)
+     * without deleting any previously uploaded subjects or study materials.
+     */
+    suspend fun applyProgrammeAcademicMode(
+        universityId: String,
+        programmeId: String,
+        semesterWise: Boolean
+    ): Result<Unit> {
+        return try {
+            requireUserId()
+            val prefix = when (programmeId) {
+                EduSangamConstants.PROG_BA_ID -> "ba"
+                EduSangamConstants.PROG_BSC_ID -> "bsc"
+                else -> programmeId.takeLast(8)
+            }
+            for (year in 1L..3L) {
+                val yearId = "yr_${prefix}_$year"
+                val yearRef = db.collection("academic_years").document(yearId)
+                val existingYear = yearRef.get().await()
+                if (!existingYear.exists()) {
+                    yearRef.set(
+                        mapOf(
+                            "universityId" to universityId,
+                            "programmeId" to programmeId,
+                            "name" to "Year $year",
+                            "yearNumber" to year,
+                            "visible" to true,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    yearRef.update(
+                        mapOf("visible" to true, "updatedAt" to FieldValue.serverTimestamp())
+                    ).await()
+                }
+
+                // Toggle standard 2-per-year Semesters (Sem 1..6)
+                val semStart = (year - 1) * 2 + 1
+                for (semOffset in 0L..1L) {
+                    val semNum = semStart + semOffset
+                    val semId = "sem_${prefix}_$semNum"
+                    val semRef = db.collection("semesters").document(semId)
+                    val snap = semRef.get().await()
+                    if (snap.exists()) {
+                        semRef.update(
+                            mapOf("visible" to semesterWise, "updatedAt" to FieldValue.serverTimestamp())
+                        ).await()
+                    } else if (semesterWise) {
+                        semRef.set(
+                            mapOf(
+                                "universityId" to universityId,
+                                "programmeId" to programmeId,
+                                "academicYearId" to yearId,
+                                "name" to "Semester $semNum",
+                                "semesterNumber" to semNum,
+                                "visible" to true,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+
+                // Toggle Annual / Full-Year single term per year
+                val annualId = "sem_${prefix}_annual_$year"
+                val annualRef = db.collection("semesters").document(annualId)
+                val annualSnap = annualRef.get().await()
+                if (annualSnap.exists()) {
+                    annualRef.update(
+                        mapOf("visible" to !semesterWise, "updatedAt" to FieldValue.serverTimestamp())
+                    ).await()
+                } else if (!semesterWise) {
+                    annualRef.set(
+                        mapOf(
+                            "universityId" to universityId,
+                            "programmeId" to programmeId,
+                            "academicYearId" to yearId,
+                            "name" to "Year $year (Annual)",
+                            "semesterNumber" to year,
+                            "visible" to true,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "semesters")
             Result.failure(e)
         }
     }

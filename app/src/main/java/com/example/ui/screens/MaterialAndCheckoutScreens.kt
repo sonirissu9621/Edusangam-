@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -24,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.HourglassTop
@@ -51,6 +54,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -294,13 +298,39 @@ fun CheckoutScreen(
     val hasCustomQr = gatewayConfig.qrImageBase64.isNotBlank()
     val isUpiReady = gatewayConfig.enabled && (hasUpiId || hasCustomQr)
 
-    // Default to Custom Merchant QR if uploaded, otherwise auto-generated Dynamic Exact-Amount UPI QR
+    // Default to Exact-Amount Dynamic UPI QR whenever UPI ID is set so exact ₹ price auto-fills on scan!
     var preferCustomQr by remember(hasCustomQr, hasUpiId) {
-        mutableStateOf(hasCustomQr)
+        mutableStateOf(!hasUpiId && hasCustomQr)
     }
 
     val customQrBitmap = remember(gatewayConfig.qrImageBase64) {
         UpiQrManager.decodeBase64ToBitmap(gatewayConfig.qrImageBase64)
+    }
+
+    // Auto-create the pending order immediately so tapping Buy Now goes straight to live ₹ UPI / QR payment!
+    LaunchedEffect(material?.id, isUpiReady, alreadyOwned) {
+        if (material != null && isUpiReady && !alreadyOwned &&
+            checkoutState.activeTransactionId == null && !checkoutState.isProcessing
+        ) {
+            onCreateOrder()
+        }
+    }
+
+    // Launch UPI app via ActivityResult so any returned ApprovalRefNo/UTR is auto-filled in the UTR box!
+    val upiAppLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val rawResponse = result.data?.getStringExtra("response")
+            ?: result.data?.getStringExtra("Status")
+        val parsed = UpiQrManager.parseUpiActivityResponse(rawResponse)
+        if (!parsed.utrOrRef.isNullOrBlank() && utrInput.isBlank()) {
+            utrInput = parsed.utrOrRef
+            upiLaunchFeedback = "UPI Ref/UTR detected (${parsed.utrOrRef}). Please tap 'Submit UTR for Verification' below."
+        } else if (parsed.status == "SUCCESS") {
+            upiLaunchFeedback = "Payment completed! Please paste your 12-digit UTR number from your UPI receipt below and tap Submit."
+        } else {
+            upiLaunchFeedback = "Returned from UPI app. If you completed the ₹${material?.priceInr ?: 0} payment, enter your 12-digit UTR number below."
+        }
     }
 
     Scaffold(
@@ -599,29 +629,85 @@ fun CheckoutScreen(
                             }
                         }
 
-                        // One-Tap Open Installed UPI App (GPay / PhonePe / Paytm / BHIM)
+                        // One-Tap Open Installed UPI App with EXACT ₹ Price Pre-Filled
                         if (upiPaymentUri != null) {
-                            Button(
-                                onClick = {
-                                    val upiIntent = Intent(Intent.ACTION_VIEW, upiPaymentUri)
-                                    val chooser = Intent.createChooser(upiIntent, "Pay ₹${material.priceInr} with UPI App")
-                                    runCatching {
-                                        context.startActivity(chooser)
-                                        upiLaunchFeedback = "UPI app opened. Complete the ₹${material.priceInr} payment, then enter your 12-digit UTR number below."
-                                    }.onFailure {
-                                        upiLaunchFeedback = "No UPI app found on this device. Please scan the QR code above from another phone or pay to ${gatewayConfig.upiMerchantHandle}."
+                            val launchUpi: (String?) -> Unit = { targetPkg ->
+                                val baseIntent = Intent(Intent.ACTION_VIEW, upiPaymentUri)
+                                if (targetPkg != null) {
+                                    baseIntent.setPackage(targetPkg)
+                                    val launchedDirect = runCatching {
+                                        upiAppLauncher.launch(baseIntent)
+                                        true
+                                    }.getOrDefault(false)
+                                    if (!launchedDirect) {
+                                        val chooser = Intent.createChooser(
+                                            Intent(Intent.ACTION_VIEW, upiPaymentUri),
+                                            "Pay ₹${material.priceInr} with UPI App"
+                                        )
+                                        runCatching {
+                                            upiAppLauncher.launch(chooser)
+                                            upiLaunchFeedback = "Selected app not found; opened available UPI apps with ₹${material.priceInr} pre-filled."
+                                        }.onFailure {
+                                            upiLaunchFeedback = "No UPI app found on this phone. Please scan the QR code above or pay ₹${material.priceInr} to ${gatewayConfig.upiMerchantHandle}."
+                                        }
+                                    } else {
+                                        upiLaunchFeedback = "Opened UPI app with ₹${material.priceInr} pre-filled. After paying, submit your 12-digit UTR below."
                                     }
-                                },
+                                } else {
+                                    val chooser = Intent.createChooser(baseIntent, "Pay ₹${material.priceInr} with UPI App")
+                                    runCatching {
+                                        upiAppLauncher.launch(chooser)
+                                        upiLaunchFeedback = "Opened UPI app with ₹${material.priceInr} pre-filled. After paying, submit your 12-digit UTR below."
+                                    }.onFailure {
+                                        upiLaunchFeedback = "No UPI app found on this device. Please scan the QR code above or pay ₹${material.priceInr} to ${gatewayConfig.upiMerchantHandle}."
+                                    }
+                                }
+                            }
+
+                            Button(
+                                onClick = { launchUpi(null) },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 50.dp)
+                                    .heightIn(min = 52.dp)
                                     .testTag("launch_upi_app_button"),
                                 colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = NavyDeep),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Icon(Icons.Default.AccountBalanceWallet, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Pay ₹${material.priceInr} via UPI App", fontWeight = FontWeight.Bold)
+                                Text("Pay Exact ₹${material.priceInr} via Any UPI App", fontWeight = FontWeight.Bold)
+                            }
+
+                            // Quick 1-Tap Direct UPI App Buttons (Exact ₹ Pre-Filled)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { launchUpi("com.phonepe.app") },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) { Text("PhonePe", style = MaterialTheme.typography.labelMedium) }
+                                OutlinedButton(
+                                    onClick = { launchUpi("com.google.android.apps.nbu.paisa.user") },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) { Text("GPay", style = MaterialTheme.typography.labelMedium) }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { launchUpi("net.one97.paytm") },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) { Text("Paytm", style = MaterialTheme.typography.labelMedium) }
+                                OutlinedButton(
+                                    onClick = { launchUpi("in.org.npci.upiapp") },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) { Text("BHIM", style = MaterialTheme.typography.labelMedium) }
                             }
                         }
 
@@ -640,15 +726,15 @@ fun CheckoutScreen(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.5.dp, NavyPrimary)
+                    border = BorderStroke(1.5.dp, RoyalBluePrimary)
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("Step 2: Enter UPI UTR / Reference Number", style = MaterialTheme.typography.titleMedium)
+                        Text("Step 2: Submit 12-Digit UPI UTR Number (Required)", style = MaterialTheme.typography.titleMedium, color = NavyDeep, fontWeight = FontWeight.Bold)
                         Text(
-                            text = "After completing your ₹${material.priceInr} UPI payment, copy the 12-digit UTR / UPI Reference ID from your GPay, PhonePe, Paytm, or BHIM receipt and submit below.",
+                            text = "After paying ₹${material.priceInr}, copy the 12-digit UTR / UPI Transaction ID from your GPay, PhonePe, Paytm, or BHIM receipt and paste it below so Admin can verify & unlock your PDF.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -658,6 +744,16 @@ fun CheckoutScreen(
                             label = { Text("12-Digit UPI UTR / Reference Number *") },
                             placeholder = { Text("e.g., 432189765432") },
                             singleLine = true,
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = {
+                                        val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                                        if (pasted.isNotBlank()) utrInput = pasted
+                                    }
+                                ) {
+                                    Icon(Icons.Default.ContentPaste, contentDescription = "Paste UTR from clipboard", tint = RoyalBluePrimary)
+                                }
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("payment_reference_input")
@@ -674,11 +770,11 @@ fun CheckoutScreen(
                             if (checkoutState.isProcessing) {
                                 CircularProgressIndicator(modifier = Modifier.size(20.dp), color = PureWhite, strokeWidth = 2.dp)
                             } else {
-                                Text("I Have Paid • Submit UTR for Verification")
+                                Text("I Have Paid ₹${material.priceInr} • Submit UTR")
                             }
                         }
                         Text(
-                            text = "Security Policy: EDUSANGAM never auto-unlocks unpaid PDFs. Your PDF unlocks automatically in My Library immediately once your UPI UTR is verified.",
+                            text = "Security Policy: Your PDF unlocks immediately in My Library once your UPI UTR is verified by EDUSANGAM Admin.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -696,11 +792,16 @@ fun CheckoutScreen(
 fun PaymentStatusScreen(
     transactionId: String,
     transaction: PaymentTransaction?,
+    isSubmittingUtr: Boolean = false,
+    utrErrorMessage: String? = null,
+    onSubmitPendingUtr: ((String) -> Unit)? = null,
     onOpenPdfReader: (materialId: String) -> Unit,
     onOpenMyLibrary: () -> Unit,
     onOpenPaymentHistory: () -> Unit,
     onBack: () -> Unit
 ) {
+    val clipboard = LocalClipboardManager.current
+    var pendingUtrInput by remember(transactionId) { mutableStateOf("") }
     val status = transaction?.status ?: "PENDING"
     val (icon, bg, fg, heading, subtitle) = when (status) {
         "VERIFIED" -> StatusVisuals(
@@ -717,6 +818,13 @@ fun PaymentStatusScreen(
             "Payment Not Verified",
             transaction?.failureReason?.ifBlank { "UPI transaction could not be verified or was cancelled. No PDF was unlocked." }
                 ?: "UPI transaction failed or was cancelled."
+        )
+        "PENDING" -> StatusVisuals(
+            Icons.Default.HourglassTop,
+            WarningContainer,
+            WarningAmber,
+            "Submit Your 12-Digit UPI UTR",
+            "Order $transactionId is waiting for your 12-digit UPI UTR / Reference Number. Submit it below so Admin can verify your payment and unlock the PDF."
         )
         else -> StatusVisuals(
             Icons.Default.HourglassTop,
@@ -761,6 +869,55 @@ fun PaymentStatusScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
+
+            // Allow submitting UTR directly here if student paid and returned later while status is PENDING!
+            if (status == "PENDING" && onSubmitPendingUtr != null) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.5.dp, RoyalBluePrimary)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("Enter Your 12-Digit UPI UTR Number", style = MaterialTheme.typography.titleSmall, color = NavyDeep, fontWeight = FontWeight.Bold)
+                        if (!utrErrorMessage.isNullOrBlank()) {
+                            Text(utrErrorMessage, style = MaterialTheme.typography.bodySmall, color = ErrorCrimson)
+                        }
+                        OutlinedTextField(
+                            value = pendingUtrInput,
+                            onValueChange = { pendingUtrInput = it },
+                            label = { Text("12-Digit UPI UTR / Reference *") },
+                            placeholder = { Text("e.g., 432189765432") },
+                            singleLine = true,
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = {
+                                        val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                                        if (pasted.isNotBlank()) pendingUtrInput = pasted
+                                    }
+                                ) {
+                                    Icon(Icons.Default.ContentPaste, contentDescription = "Paste UTR", tint = RoyalBluePrimary)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = { onSubmitPendingUtr(pendingUtrInput) },
+                            enabled = !isSubmittingUtr && pendingUtrInput.trim().length >= 6,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
+                        ) {
+                            if (isSubmittingUtr) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = PureWhite, strokeWidth = 2.dp)
+                            } else {
+                                Text("Submit UTR for Verification")
+                            }
+                        }
+                    }
+                }
+            }
 
             Card(
                 modifier = Modifier.fillMaxWidth(),

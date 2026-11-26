@@ -144,6 +144,10 @@ class AdminViewModel(
         repository.saveAcademicYear(existingId, universityId, programmeId, name, yearNumber, visible)
     }
 
+    fun deleteAcademicYear(id: String) = runAdminTask("Academic Year deleted.") {
+        repository.deleteAcademicYear(id)
+    }
+
     fun saveSemester(
         existingId: String?,
         universityId: String,
@@ -154,6 +158,22 @@ class AdminViewModel(
         visible: Boolean
     ) = runAdminTask("Semester saved.") {
         repository.saveSemester(existingId, universityId, programmeId, academicYearId, name, semesterNumber, visible)
+    }
+
+    fun deleteSemester(id: String) = runAdminTask("Semester deleted.") {
+        repository.deleteSemester(id)
+    }
+
+    fun applyProgrammeAcademicMode(
+        universityId: String,
+        programmeId: String,
+        programmeLabel: String,
+        semesterWise: Boolean
+    ) = runAdminTask(
+        if (semesterWise) "$programmeLabel switched to Semester-Wise (Sem 1–6) mode."
+        else "$programmeLabel switched to Annual / Year-Wise mode."
+    ) {
+        repository.applyProgrammeAcademicMode(universityId, programmeId, semesterWise)
     }
 
     fun saveSubject(

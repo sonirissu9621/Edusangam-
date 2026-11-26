@@ -216,10 +216,23 @@ private fun GuestExplorerShell(
         destinations = destinations,
         currentRoute = currentRoute,
         onNavigateTab = { route ->
-            navController.navigate(route) {
-                popUpTo(Routes.HOME) { saveState = true }
-                launchSingleTop = true
-                restoreState = true
+            if (route == Routes.HOME) {
+                val popped = navController.popBackStack(Routes.HOME, inclusive = false)
+                if (!popped) {
+                    navController.navigate(Routes.HOME) {
+                        popUpTo(navController.graph.id) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                }
+            } else {
+                navController.navigate(route) {
+                    popUpTo(Routes.HOME) {
+                        saveState = false
+                        inclusive = false
+                    }
+                    launchSingleTop = true
+                    restoreState = false
+                }
             }
         }
     ) { contentPadding ->
@@ -528,14 +541,36 @@ private fun VerifiedMainAppNavigation(
 
     val showChromeNav = currentRoute != null && !currentRoute.startsWith("pdf_reader/")
 
+    val openYearOrSingleTerm: (String, String) -> Unit = { progId, yearId ->
+        val visibleTerms = semesters.filter { it.academicYearId == yearId && it.visible }
+        if (visibleTerms.size == 1) {
+            navController.navigate(Routes.subjects(progId, yearId, visibleTerms.first().id))
+        } else {
+            navController.navigate(Routes.semesters(progId, yearId))
+        }
+    }
+
     AdaptiveShellScaffold(
         destinations = if (showChromeNav) destinations else emptyList(),
         currentRoute = currentRoute,
         onNavigateTab = { route ->
-            navController.navigate(route) {
-                popUpTo(Routes.HOME) { saveState = true }
-                launchSingleTop = true
-                restoreState = true
+            if (route == Routes.HOME) {
+                val popped = navController.popBackStack(Routes.HOME, inclusive = false)
+                if (!popped) {
+                    navController.navigate(Routes.HOME) {
+                        popUpTo(navController.graph.id) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                }
+            } else {
+                navController.navigate(route) {
+                    popUpTo(Routes.HOME) {
+                        saveState = false
+                        inclusive = false
+                    }
+                    launchSingleTop = true
+                    restoreState = false
+                }
             }
         }
     ) { contentPadding ->
@@ -587,9 +622,9 @@ private fun VerifiedMainAppNavigation(
                     programmeId = EduSangamConstants.PROG_BA_ID,
                     programmeTitle = "Bachelor of Arts (BA)",
                     programmeCode = "BA",
-                    years = years,
+                    years = years.filter { it.visible || isSuperAdmin },
                     accessLevel = accessLevel,
-                    onSelectYear = { yr -> navController.navigate(Routes.semesters(EduSangamConstants.PROG_BA_ID, yr.id)) },
+                    onSelectYear = { yr -> openYearOrSingleTerm(EduSangamConstants.PROG_BA_ID, yr.id) },
                     onViewAllYears = { navController.navigate(Routes.academicYears(EduSangamConstants.PROG_BA_ID)) },
                     onSignIn = {},
                     onOpenAdmin = { navController.navigate(Routes.SUPER_ADMIN_DASHBOARD) },
@@ -603,9 +638,9 @@ private fun VerifiedMainAppNavigation(
                     programmeId = EduSangamConstants.PROG_BSC_ID,
                     programmeTitle = "Bachelor of Science (B.Sc.)",
                     programmeCode = "B.Sc.",
-                    years = years,
+                    years = years.filter { it.visible || isSuperAdmin },
                     accessLevel = accessLevel,
-                    onSelectYear = { yr -> navController.navigate(Routes.semesters(EduSangamConstants.PROG_BSC_ID, yr.id)) },
+                    onSelectYear = { yr -> openYearOrSingleTerm(EduSangamConstants.PROG_BSC_ID, yr.id) },
                     onViewAllYears = { navController.navigate(Routes.academicYears(EduSangamConstants.PROG_BSC_ID)) },
                     onSignIn = {},
                     onOpenAdmin = { navController.navigate(Routes.SUPER_ADMIN_DASHBOARD) },
@@ -622,8 +657,8 @@ private fun VerifiedMainAppNavigation(
                 val progName = programmes.firstOrNull { it.id == progId }?.name ?: progId
                 AcademicYearSelectionScreen(
                     programmeName = progName,
-                    years = years.filter { it.programmeId == progId },
-                    onSelectYear = { yr -> navController.navigate(Routes.semesters(progId, yr.id)) },
+                    years = years.filter { it.programmeId == progId && (it.visible || isSuperAdmin) },
+                    onSelectYear = { yr -> openYearOrSingleTerm(progId, yr.id) },
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -643,7 +678,8 @@ private fun VerifiedMainAppNavigation(
                 SemesterSelectionScreen(
                     programmeName = progName,
                     yearName = yearName,
-                    semesters = semesters.filter { it.academicYearId == yearId },
+                    semesters = semesters.filter { it.academicYearId == yearId && it.visible }
+                        .ifEmpty { semesters.filter { it.academicYearId == yearId } },
                     onSelectSemester = { sem -> navController.navigate(Routes.subjects(progId, yearId, sem.id)) },
                     onBack = { navController.popBackStack() }
                 )
@@ -745,6 +781,16 @@ private fun VerifiedMainAppNavigation(
                 PaymentStatusScreen(
                     transactionId = txnId,
                     transaction = txn,
+                    isSubmittingUtr = checkoutState.isProcessing,
+                    utrErrorMessage = if (checkoutState.isError) checkoutState.message else null,
+                    onSubmitPendingUtr = { ref ->
+                        catalogViewModel.submitPaymentReferenceForVerification(
+                            transactionId = txnId,
+                            materialId = txn?.materialId.orEmpty(),
+                            gatewayReference = ref,
+                            onNavigateToStatus = {}
+                        )
+                    },
                     onOpenPdfReader = { matId -> navController.navigate(Routes.pdfReader(matId)) },
                     onOpenMyLibrary = { navController.navigate(Routes.MY_LIBRARY) },
                     onOpenPaymentHistory = { navController.navigate(Routes.PAYMENT_HISTORY) },
