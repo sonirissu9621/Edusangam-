@@ -100,13 +100,13 @@ fun EduSangamLogoImage(
     Surface(
         modifier = modifier.size(size),
         shape = RoundedCornerShape(size * 0.22f),
-        color = Color(0xFF000C25),
-        shadowElevation = 8.dp
+        color = PureWhite,
+        shadowElevation = 6.dp
     ) {
         Image(
             painter = painterResource(id = R.drawable.img_edusangam_logo_official),
             contentDescription = stringResource(id = R.string.content_desc_logo),
-            contentScale = ContentScale.Fit,
+            contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
     }

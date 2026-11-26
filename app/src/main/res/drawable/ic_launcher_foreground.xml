@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/img_edusangam_logo_official"
+        android:drawable="@drawable/ic_edusangam_launcher_art"
         android:gravity="center" />
 </layer-list>
