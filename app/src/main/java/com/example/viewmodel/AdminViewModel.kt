@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.EduSangamRepository
 import com.example.data.ValidatedPdfBundle
+import com.example.model.AcademicYear
 import com.example.model.AdminRecord
 import com.example.model.DeviceResetRequest
 import com.example.model.PaymentTransaction
@@ -176,6 +177,18 @@ class AdminViewModel(
         repository.applyProgrammeAcademicMode(universityId, programmeId, semesterWise)
     }
 
+    fun setAcademicYearMode(
+        universityId: String,
+        programmeId: String,
+        academicYear: AcademicYear,
+        semesterWise: Boolean
+    ) = runAdminTask(
+        if (semesterWise) "${academicYear.name} set to Semester-Wise."
+        else "${academicYear.name} set to Annual (No Semesters) — subjects will open directly."
+    ) {
+        repository.setAcademicYearMode(universityId, programmeId, academicYear, semesterWise)
+    }
+
     fun saveSubject(
         existingId: String?,
         universityId: String,
@@ -206,6 +219,9 @@ class AdminViewModel(
         priceInr: Long,
         published: Boolean,
         pdfBundle: ValidatedPdfBundle,
+        materialType: String = "NOTES",
+        isFree: Boolean = false,
+        examYear: String = "",
         onComplete: () -> Unit
     ) {
         viewModelScope.launch {
@@ -221,13 +237,17 @@ class AdminViewModel(
                 description = description,
                 priceInr = priceInr,
                 published = published,
-                pdfBundle = pdfBundle
+                pdfBundle = pdfBundle,
+                materialType = materialType,
+                isFree = isFree,
+                examYear = examYear
             ).onSuccess {
                 runCatching { pdfBundle.previewFile.delete() }
+                val label = if (materialType.equals("PYQ", ignoreCase = true)) "Free PYQ" else "PDF"
                 _actionState.update {
                     it.copy(
                         isBusy = false,
-                        message = if (existingMaterialId == null) "PDF published to private vault." else "PDF replaced successfully.",
+                        message = if (existingMaterialId == null) "$label published successfully." else "$label replaced successfully.",
                         isError = false
                     )
                 }
@@ -245,9 +265,12 @@ class AdminViewModel(
         title: String,
         description: String,
         priceInr: Long,
-        published: Boolean
+        published: Boolean,
+        materialType: String = "NOTES",
+        isFree: Boolean = false,
+        examYear: String = ""
     ) = runAdminTask("Study material updated.") {
-        repository.updateStudyMaterialMetadata(materialId, title, description, priceInr, published)
+        repository.updateStudyMaterialMetadata(materialId, title, description, priceInr, published, materialType, isFree, examYear)
     }
 
     fun deleteMaterial(materialId: String) = runAdminTask("Study material & private vault deleted.") {
@@ -277,6 +300,24 @@ class AdminViewModel(
             qrImageBase64 = qrImageBase64,
             paymentInstructions = paymentInstructions,
             enabled = enabled
+        )
+    }
+
+    fun saveSupportContactConfig(
+        supportEmail: String,
+        whatsappNumber: String,
+        phoneNumber: String,
+        telegramLink: String,
+        supportHours: String,
+        supportNote: String
+    ) = runAdminTask("Customer Support contact details saved!") {
+        repository.saveSupportContactConfig(
+            supportEmail = supportEmail,
+            whatsappNumber = whatsappNumber,
+            phoneNumber = phoneNumber,
+            telegramLink = telegramLink,
+            supportHours = supportHours,
+            supportNote = supportNote
         )
     }
 

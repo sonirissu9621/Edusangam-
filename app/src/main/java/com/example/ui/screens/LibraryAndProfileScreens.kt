@@ -20,11 +20,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LibraryBooks
@@ -32,9 +38,12 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhonelinkLock
 import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -56,13 +65,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.AccessLevel
 import com.example.model.PaymentTransaction
+import com.example.model.SupportContactConfig
 import com.example.model.UserProfile
 import com.example.model.UserPurchase
 import com.example.ui.components.EduSangamLogoImage
@@ -619,18 +632,29 @@ fun AboutEduSangamScreen(onBack: () -> Unit) {
 }
 
 /**
- * Screen 22: Contact & Support Screen.
+ * Screen 22: Contact & Support Screen with Admin-Configurable Gmail, WhatsApp, Call & Telegram.
  */
 @Composable
 fun ContactSupportScreen(
     isSignedIn: Boolean,
+    isSuperAdmin: Boolean = false,
+    supportConfig: SupportContactConfig = SupportContactConfig(),
     currentDeviceId: String,
     isSubmitting: Boolean,
     feedbackMessage: String?,
+    onEditSupportConfig: (() -> Unit)? = null,
     onSubmitDeviceResetRequest: (String) -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     var resetReason by remember { mutableStateOf("") }
+    var copiedLabel by remember { mutableStateOf<String?>(null) }
+
+    val hasAnyContact = supportConfig.supportEmail.isNotBlank() ||
+        supportConfig.whatsappNumber.isNotBlank() ||
+        supportConfig.phoneNumber.isNotBlank() ||
+        supportConfig.telegramLink.isNotBlank()
 
     Scaffold(
         topBar = {
@@ -649,22 +673,153 @@ fun ContactSupportScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (isSuperAdmin && onEditSupportConfig != null) {
+                Button(
+                    onClick = onEditSupportConfig,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("support_admin_edit_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = NavyDeep)
+                ) {
+                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Edit Gmail, WhatsApp & Support Contacts (Admin)", fontWeight = FontWeight.Bold)
+                }
+            }
+
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.Email, contentDescription = null, tint = GoldDark)
+                        Icon(Icons.Default.SupportAgent, contentDescription = null, tint = GoldDark)
                         Text("Official EDUSANGAM Support", style = MaterialTheme.typography.titleMedium)
                     }
                     Text("University of Allahabad • Prayagraj, Uttar Pradesh, India", style = MaterialTheme.typography.bodySmall, color = GoldDark)
+
+                    if (supportConfig.supportHours.isNotBlank()) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Default.Schedule, contentDescription = null, tint = RoyalBluePrimary, modifier = Modifier.size(16.dp))
+                            Text(supportConfig.supportHours, style = MaterialTheme.typography.labelMedium, color = NavyDeep)
+                        }
+                    }
+
                     Text(
-                        text = "For payment verification queries, include your unique Transaction ID (TXN_EDS_...) and UTR reference number from Payment History.",
+                        text = supportConfig.supportNote.ifBlank {
+                            "For payment verification queries, include your unique Transaction ID (TXN_EDS_...) and UTR reference number from Payment History."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
+                    if (copiedLabel != null) {
+                        Surface(color = SuccessContainer, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                "Copied $copiedLabel!",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = SuccessGreen,
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+                    }
+
+                    if (!hasAnyContact) {
+                        Surface(color = GoldContainerLight, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = if (isSuperAdmin) {
+                                    "Tap 'Edit Gmail, WhatsApp & Support Contacts' above to add your WhatsApp number, Gmail, or Phone so students can contact you directly."
+                                } else {
+                                    "Direct support contact details will appear here once updated by EDUSANGAM."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NavyDeep,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+
+                    // WhatsApp Contact Card
+                    if (supportConfig.whatsappNumber.isNotBlank()) {
+                        SupportChannelRow(
+                            icon = Icons.Default.Chat,
+                            tint = SuccessGreen,
+                            title = "WhatsApp Support",
+                            value = supportConfig.whatsappNumber,
+                            actionLabel = "Chat",
+                            onAction = {
+                                val digits = supportConfig.whatsappNumber.filter { it.isDigit() }
+                                val waNum = if (digits.length == 10) "91$digits" else digits
+                                val uri = Uri.parse("https://wa.me/$waNum?text=${Uri.encode("Hello EDUSANGAM Support, I need help with:")}")
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                            },
+                            onCopy = {
+                                clipboard.setText(AnnotatedString(supportConfig.whatsappNumber))
+                                copiedLabel = "WhatsApp number"
+                            }
+                        )
+                    }
+
+                    // Gmail / Email Contact Card
+                    if (supportConfig.supportEmail.isNotBlank()) {
+                        SupportChannelRow(
+                            icon = Icons.Default.Email,
+                            tint = RoyalBluePrimary,
+                            title = "Email / Gmail Support",
+                            value = supportConfig.supportEmail,
+                            actionLabel = "Email",
+                            onAction = {
+                                val uri = Uri.parse("mailto:${supportConfig.supportEmail}?subject=${Uri.encode("EDUSANGAM Support Query")}")
+                                runCatching { context.startActivity(Intent(Intent.ACTION_SENDTO, uri)) }
+                            },
+                            onCopy = {
+                                clipboard.setText(AnnotatedString(supportConfig.supportEmail))
+                                copiedLabel = "support email"
+                            }
+                        )
+                    }
+
+                    // Phone Call Contact Card
+                    if (supportConfig.phoneNumber.isNotBlank()) {
+                        SupportChannelRow(
+                            icon = Icons.Default.Call,
+                            tint = NavyPrimary,
+                            title = "Phone Support",
+                            value = supportConfig.phoneNumber,
+                            actionLabel = "Call",
+                            onAction = {
+                                val uri = Uri.parse("tel:${supportConfig.phoneNumber}")
+                                runCatching { context.startActivity(Intent(Intent.ACTION_DIAL, uri)) }
+                            },
+                            onCopy = {
+                                clipboard.setText(AnnotatedString(supportConfig.phoneNumber))
+                                copiedLabel = "phone number"
+                            }
+                        )
+                    }
+
+                    // Telegram Contact Card
+                    if (supportConfig.telegramLink.isNotBlank()) {
+                        SupportChannelRow(
+                            icon = Icons.Default.Send,
+                            tint = RoyalBluePrimary,
+                            title = "Telegram Community / Help",
+                            value = supportConfig.telegramLink,
+                            actionLabel = "Open",
+                            onAction = {
+                                val link = supportConfig.telegramLink.trim()
+                                val normalized = if (link.startsWith("http", ignoreCase = true)) link
+                                else "https://t.me/${link.removePrefix("@")}"
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalized))) }
+                            },
+                            onCopy = {
+                                clipboard.setText(AnnotatedString(supportConfig.telegramLink))
+                                copiedLabel = "Telegram link"
+                            }
+                        )
+                    }
                 }
             }
 
@@ -707,6 +862,47 @@ fun ContactSupportScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SupportChannelRow(
+    icon: ImageVector,
+    tint: Color,
+    title: String,
+    value: String,
+    actionLabel: String,
+    onAction: () -> Unit,
+    onCopy: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.3f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.labelSmall, color = tint, fontWeight = FontWeight.Bold)
+                Text(value, style = MaterialTheme.typography.bodyMedium, color = NavyDeep, fontWeight = FontWeight.SemiBold)
+            }
+            IconButton(onClick = onCopy, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Default.ContentCopy, contentDescription = "Copy $title", tint = NavyPrimary, modifier = Modifier.size(18.dp))
+            }
+            Button(
+                onClick = onAction,
+                colors = ButtonDefaults.buttonColors(containerColor = tint, contentColor = PureWhite),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.heightIn(min = 36.dp)
+            ) {
+                Text(actionLabel, style = MaterialTheme.typography.labelMedium)
             }
         }
     }

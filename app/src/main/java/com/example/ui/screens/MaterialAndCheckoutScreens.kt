@@ -165,11 +165,23 @@ fun PremiumPdfDetailsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = subjectName.ifBlank { "Individual Paid PDF" },
+                            text = when {
+                                material.isPyq && material.examYear.isNotBlank() -> "${subjectName.ifBlank { "PYQ" }} • Exam ${material.examYear}"
+                                material.isPyq -> "${subjectName.ifBlank { "Previous Year Paper" }} • PYQ"
+                                else -> subjectName.ifBlank { "Individual Paid PDF" }
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = GoldLight
                         )
-                        PremiumPriceBadge(priceInr = material.priceInr, unlocked = isUnlocked)
+                        if (material.isFreeAccess) {
+                            StatusPill(
+                                text = if (material.isPyq) "100% FREE PYQ" else "FREE",
+                                containerColor = PureWhite,
+                                contentColor = SuccessGreen
+                            )
+                        } else {
+                            PremiumPriceBadge(priceInr = material.priceInr, unlocked = isUnlocked)
+                        }
                     }
                     Text(
                         text = material.title,
@@ -190,7 +202,10 @@ fun PremiumPdfDetailsScreen(
                     ) {
                         MetaMetric("Pages", "${material.pageCount}")
                         MetaMetric("File Size", formatFileSize(material.fileSizeBytes))
-                        MetaMetric("Individual Price", "₹${material.priceInr}")
+                        MetaMetric(
+                            if (material.isFreeAccess) "Access" else "Individual Price",
+                            if (material.isFreeAccess) "FREE (₹0)" else "₹${material.priceInr}"
+                        )
                     }
                 }
             }
@@ -205,17 +220,25 @@ fun PremiumPdfDetailsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Protected In-App Reading License", style = MaterialTheme.typography.titleMedium)
-                    LicenseBullet(Icons.Default.Lock, "Individual PDF purchase: Buying this PDF unlocks ONLY this specific study material.")
-                    LicenseBullet(Icons.Default.QrCodeScanner, "Direct UPI & QR Scanner payment only (GPay, PhonePe, Paytm, BHIM). Zero card or gateway fees.")
-                    LicenseBullet(Icons.Default.Security, "Secure in-app reader only: Stored in private backend vault with no public URL or download/print export.")
-                    LicenseBullet(Icons.Default.VerifiedUser, "User-specific visible watermark applied dynamically to every page.")
-                    LicenseBullet(Icons.Default.PhonelinkLock, "Bound to your single registered Android device.")
+                    Text(
+                        if (material.isFreeAccess) "Free Previous Year Question Paper" else "Protected In-App Reading License",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    if (material.isFreeAccess) {
+                        LicenseBullet(Icons.Default.CheckCircle, "100% Free for all University of Allahabad students — no UPI payment needed.")
+                        LicenseBullet(Icons.Default.MenuBook, "Tap below to open and read cleanly inside EDUSANGAM.")
+                    } else {
+                        LicenseBullet(Icons.Default.Lock, "Individual PDF purchase: Buying this PDF unlocks ONLY this specific study material.")
+                        LicenseBullet(Icons.Default.QrCodeScanner, "Direct UPI & QR Scanner payment only (GPay, PhonePe, Paytm, BHIM). Zero card or gateway fees.")
+                        LicenseBullet(Icons.Default.Security, "Secure in-app reader only: Stored in private backend vault with no public URL or download/print export.")
+                        LicenseBullet(Icons.Default.VerifiedUser, "User-specific visible watermark applied dynamically to every page.")
+                        LicenseBullet(Icons.Default.PhonelinkLock, "Bound to your single registered Android device.")
+                    }
                 }
             }
 
             // Primary Action CTA
-            if (isUnlocked || isSuperAdmin) {
+            if (material.isFreeAccess || isUnlocked || isSuperAdmin) {
                 Button(
                     onClick = onReadInApp,
                     modifier = Modifier
@@ -228,7 +251,11 @@ fun PremiumPdfDetailsScreen(
                     Icon(Icons.Default.MenuBook, contentDescription = null)
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = if (isSuperAdmin && !isUnlocked) "Preview in Secure Reader (Super Admin)" else "Read Inside EDUSANGAM",
+                        text = when {
+                            material.isFreeAccess -> "Open Free PDF Inside EDUSANGAM"
+                            isSuperAdmin && !isUnlocked -> "Preview in Secure Reader (Super Admin)"
+                            else -> "Read Inside EDUSANGAM"
+                        },
                         style = MaterialTheme.typography.titleMedium
                     )
                 }

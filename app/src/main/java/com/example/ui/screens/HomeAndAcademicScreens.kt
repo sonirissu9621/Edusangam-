@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Biotech
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChevronRight
@@ -103,9 +104,11 @@ fun HomeDashboardScreen(
     userName: String?,
     purchases: List<UserPurchase>,
     materialsCount: Int,
+    pyqCount: Int = 0,
     onOpenUniversityOfAllahabad: () -> Unit,
     onOpenBaProgramme: () -> Unit,
     onOpenBscProgramme: () -> Unit,
+    onOpenFreePyqs: () -> Unit,
     onOpenMyLibrary: () -> Unit,
     onOpenComingSoon: () -> Unit,
     onOpenAbout: () -> Unit,
@@ -287,6 +290,62 @@ fun HomeDashboardScreen(
                         .testTag("home_bsc_card"),
                     onClick = onOpenBscProgramme
                 )
+            }
+        }
+
+        // 100% FREE Previous Year Question Papers (PYQ) Banner Card
+        item {
+            Card(
+                onClick = onOpenFreePyqs,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_free_pyq_card"),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                border = BorderStroke(1.2.dp, SuccessGreen.copy(alpha = 0.55f)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(Color(0xFF0A5C36), Color(0xFF15803D))
+                            )
+                        )
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(PureWhite.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.AutoStories, contentDescription = null, tint = PureWhite)
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        StatusPill(
+                            text = "100% FREE • PYQ",
+                            containerColor = PureWhite,
+                            contentColor = SuccessGreen
+                        )
+                        Text(
+                            text = "Previous Year Question Papers",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = PureWhite,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (pyqCount > 0) "$pyqCount free past exam paper(s) ready to read" else "BA & B.Sc. past exam papers — completely free",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PureWhite.copy(alpha = 0.9f)
+                        )
+                    }
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = PureWhite)
+                }
             }
         }
 
@@ -618,6 +677,7 @@ fun ProgrammeOverviewScreen(
     programmeTitle: String,
     programmeCode: String,
     years: List<AcademicYear>,
+    semesters: List<Semester> = emptyList(),
     accessLevel: AccessLevel,
     onSelectYear: (AcademicYear) -> Unit,
     onViewAllYears: () -> Unit,
@@ -733,9 +793,15 @@ fun ProgrammeOverviewScreen(
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
+                                val visibleTerms = semesters.filter { it.academicYearId == year.id && it.visible }
+                                val isAnnual = visibleTerms.size == 1 && (
+                                    visibleTerms.first().id.contains("_annual_", ignoreCase = true) ||
+                                        visibleTerms.first().name.contains("Annual", ignoreCase = true)
+                                    )
                                 Text(year.name, style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    text = "$programmeCode • Tap to choose Semester",
+                                    text = if (isAnnual) "$programmeCode • Annual (No Semesters) — Tap for Subjects"
+                                    else "$programmeCode • Tap to choose Semester",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -980,7 +1046,7 @@ fun SubjectListingScreen(
                                 )
                             } else {
                                 subjectMaterials.forEach { pdf ->
-                                    val unlocked = isSuperAdmin || ownedMaterialIds.contains(pdf.id)
+                                    val unlocked = isSuperAdmin || pdf.isFreeAccess || ownedMaterialIds.contains(pdf.id)
                                     Surface(
                                         onClick = { onOpenMaterial(pdf) },
                                         shape = RoundedCornerShape(14.dp),
@@ -1005,13 +1071,29 @@ fun SubjectListingScreen(
                                             )
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(pdf.title, style = MaterialTheme.typography.titleSmall)
+                                                val extra = buildString {
+                                                    if (pdf.isPyq) {
+                                                        append("PYQ")
+                                                        if (pdf.examYear.isNotBlank()) append(" ${pdf.examYear}")
+                                                        append(" • ")
+                                                    }
+                                                    append("${pdf.pageCount} pages • ${formatFileSize(pdf.fileSizeBytes)}")
+                                                }
                                                 Text(
-                                                    text = "${pdf.pageCount} pages • ${formatFileSize(pdf.fileSizeBytes)}",
+                                                    text = extra,
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
-                                            PremiumPriceBadge(priceInr = pdf.priceInr, unlocked = unlocked)
+                                            if (pdf.isFreeAccess) {
+                                                StatusPill(
+                                                    text = if (pdf.isPyq) "FREE PYQ" else "FREE",
+                                                    containerColor = SuccessContainer,
+                                                    contentColor = SuccessGreen
+                                                )
+                                            } else {
+                                                PremiumPriceBadge(priceInr = pdf.priceInr, unlocked = unlocked)
+                                            }
                                         }
                                     }
                                 }

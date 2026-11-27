@@ -58,11 +58,13 @@ import androidx.compose.ui.unit.dp
 import com.example.data.PdfVaultManager
 import com.example.data.ValidatedPdfBundle
 import com.example.model.AcademicYear
+import com.example.model.EduSangamConstants
 import com.example.model.PaymentGatewayConfig
 import com.example.model.Programme
 import com.example.model.Semester
 import com.example.model.StudyMaterial
 import com.example.model.Subject
+import com.example.model.SupportContactConfig
 import com.example.model.University
 import com.example.ui.components.formatFileSize
 import com.example.ui.theme.ErrorContainerLight
@@ -264,6 +266,8 @@ fun AdminAcademicYearDialog(
 @Composable
 fun AdminSemesterDialog(
     existing: Semester? = null,
+    initialProgrammeId: String? = null,
+    initialYearId: String? = null,
     programmes: List<Programme>,
     years: List<AcademicYear>,
     onDismiss: () -> Unit,
@@ -271,7 +275,7 @@ fun AdminSemesterDialog(
 ) {
     var selectedProg by remember {
         mutableStateOf(
-            programmes.firstOrNull { it.id == existing?.programmeId }
+            programmes.firstOrNull { it.id == (existing?.programmeId ?: initialProgrammeId) }
                 ?: programmes.firstOrNull { it.active }
                 ?: programmes.firstOrNull()
         )
@@ -279,7 +283,7 @@ fun AdminSemesterDialog(
     val filteredYears = years.filter { it.programmeId == selectedProg?.id }
     var selectedYear by remember(selectedProg?.id) {
         mutableStateOf(
-            filteredYears.firstOrNull { it.id == existing?.academicYearId }
+            filteredYears.firstOrNull { it.id == (existing?.academicYearId ?: initialYearId) }
                 ?: filteredYears.firstOrNull()
         )
     }
@@ -330,17 +334,37 @@ fun AdminSemesterDialog(
 @Composable
 fun AdminSubjectDialog(
     existing: Subject?,
+    initialProgrammeId: String? = null,
+    initialYearId: String? = null,
     programmes: List<Programme>,
     years: List<AcademicYear>,
     semesters: List<Semester>,
     onDismiss: () -> Unit,
     onSave: (universityId: String, programmeId: String, yearId: String, semesterId: String, name: String, code: String, description: String, visible: Boolean) -> Unit
 ) {
-    var selectedProg by remember { mutableStateOf(programmes.firstOrNull { it.id == existing?.programmeId } ?: programmes.firstOrNull { it.active } ?: programmes.firstOrNull()) }
+    var selectedProg by remember {
+        mutableStateOf(
+            programmes.firstOrNull { it.id == (existing?.programmeId ?: initialProgrammeId) }
+                ?: programmes.firstOrNull { it.active }
+                ?: programmes.firstOrNull()
+        )
+    }
     val progYears = years.filter { it.programmeId == selectedProg?.id }
-    var selectedYear by remember(selectedProg?.id) { mutableStateOf(progYears.firstOrNull { it.id == existing?.academicYearId } ?: progYears.firstOrNull()) }
-    val yearSems = semesters.filter { it.academicYearId == selectedYear?.id }
-    var selectedSem by remember(selectedYear?.id) { mutableStateOf(yearSems.firstOrNull { it.id == existing?.semesterId } ?: yearSems.firstOrNull()) }
+    var selectedYear by remember(selectedProg?.id) {
+        mutableStateOf(
+            progYears.firstOrNull { it.id == (existing?.academicYearId ?: initialYearId) }
+                ?: progYears.firstOrNull()
+        )
+    }
+    val allYearSems = semesters.filter { it.academicYearId == selectedYear?.id }
+    val yearSems = allYearSems.filter { it.visible }.ifEmpty { allYearSems }
+    val isSingleAnnualTerm = yearSems.size == 1 && (
+        yearSems.first().id.contains("_annual_", ignoreCase = true) ||
+            yearSems.first().name.contains("Annual", ignoreCase = true)
+        )
+    var selectedSem by remember(selectedYear?.id, yearSems.size) {
+        mutableStateOf(yearSems.firstOrNull { it.id == existing?.semesterId } ?: yearSems.firstOrNull())
+    }
 
     var name by remember { mutableStateOf(existing?.name.orEmpty()) }
     var code by remember { mutableStateOf(existing?.subjectCode.orEmpty()) }
@@ -357,7 +381,18 @@ fun AdminSubjectDialog(
             ) {
                 AdminDropdownSelector("Programme", programmes, selectedProg, { it.name }) { selectedProg = it }
                 AdminDropdownSelector("Academic Year", progYears, selectedYear, { it.name }) { selectedYear = it }
-                AdminDropdownSelector("Semester", yearSems, selectedSem, { it.name }) { selectedSem = it }
+                if (isSingleAnnualTerm) {
+                    Surface(color = SuccessContainer, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            "Annual Year (No Semesters) — This subject will open directly when students tap ${selectedYear?.name ?: "this Year"}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SuccessGreen,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                } else {
+                    AdminDropdownSelector("Semester", yearSems, selectedSem, { it.name }) { selectedSem = it }
+                }
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Actual Subject Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("admin_subject_name_input"))
                 OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Subject / Paper Code (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Notes / Syllabus Summary") }, maxLines = 3, modifier = Modifier.fillMaxWidth())
@@ -386,6 +421,7 @@ fun AdminSubjectDialog(
 @Composable
 fun AdminPdfUploadDialog(
     replacingMaterial: StudyMaterial?,
+    initialIsPyq: Boolean = false,
     universities: List<University>,
     programmes: List<Programme>,
     years: List<AcademicYear>,
@@ -403,11 +439,18 @@ fun AdminPdfUploadDialog(
         description: String,
         priceInr: Long,
         published: Boolean,
+        materialType: String,
+        isFree: Boolean,
+        examYear: String,
         bundle: ValidatedPdfBundle
     ) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    var isPyq by remember { mutableStateOf(replacingMaterial?.isPyq ?: initialIsPyq) }
+    var isFree by remember { mutableStateOf(replacingMaterial?.isFreeAccess ?: initialIsPyq) }
+    var examYear by remember { mutableStateOf(replacingMaterial?.examYear.orEmpty()) }
 
     var selectedUniv by remember {
         mutableStateOf(universities.firstOrNull { it.id == replacingMaterial?.universityId } ?: universities.firstOrNull { it.active } ?: universities.firstOrNull())
@@ -420,18 +463,42 @@ fun AdminPdfUploadDialog(
     var selectedYear by remember(selectedProg?.id) {
         mutableStateOf(progYears.firstOrNull { it.id == replacingMaterial?.academicYearId } ?: progYears.firstOrNull())
     }
-    val yearSems = semesters.filter { it.academicYearId == selectedYear?.id }
-    var selectedSem by remember(selectedYear?.id) {
+    val allYearSems = semesters.filter { it.academicYearId == selectedYear?.id }
+    val yearSems = allYearSems.filter { it.visible }.ifEmpty { allYearSems }
+    val isSingleAnnualTerm = yearSems.size == 1 && (
+        yearSems.first().id.contains("_annual_", ignoreCase = true) ||
+            yearSems.first().name.contains("Annual", ignoreCase = true)
+        )
+    var selectedSem by remember(selectedYear?.id, yearSems.size) {
         mutableStateOf(yearSems.firstOrNull { it.id == replacingMaterial?.semesterId } ?: yearSems.firstOrNull())
     }
-    val semSubjects = subjects.filter { it.semesterId == selectedSem?.id }
-    var selectedSubject by remember(selectedSem?.id) {
-        mutableStateOf(semSubjects.firstOrNull { it.id == replacingMaterial?.subjectId } ?: semSubjects.firstOrNull())
+
+    val generalPyqSubject = remember {
+        Subject(
+            id = EduSangamConstants.GENERAL_PYQ_SUBJECT_ID,
+            name = "General / All Subjects (PYQ)"
+        )
+    }
+    val rawSemSubjects = subjects.filter { it.semesterId == selectedSem?.id }
+    val selectableSubjects = remember(rawSemSubjects, isPyq) {
+        if (isPyq) listOf(generalPyqSubject) + rawSemSubjects else rawSemSubjects
+    }
+    var selectedSubject by remember(selectedSem?.id, isPyq) {
+        mutableStateOf(
+            selectableSubjects.firstOrNull { it.id == replacingMaterial?.subjectId }
+                ?: selectableSubjects.firstOrNull()
+        )
     }
 
     var title by remember { mutableStateOf(replacingMaterial?.title.orEmpty()) }
     var description by remember { mutableStateOf(replacingMaterial?.description.orEmpty()) }
-    var priceInput by remember { mutableStateOf(replacingMaterial?.priceInr?.toString() ?: "49") }
+    var priceInput by remember {
+        mutableStateOf(
+            if (replacingMaterial != null) {
+                if (replacingMaterial.isFreeAccess) "0" else replacingMaterial.priceInr.toString()
+            } else if (initialIsPyq) "0" else "49"
+        )
+    }
     var published by remember { mutableStateOf(replacingMaterial?.published ?: true) }
     var inspecting by remember { mutableStateOf(false) }
     var pdfError by remember { mutableStateOf<String?>(null) }
@@ -475,22 +542,67 @@ fun AdminPdfUploadDialog(
             validatedBundle?.previewFile?.delete()
             onDismiss()
         },
-        title = { Text(if (replacingMaterial == null) "Upload Protected PDF" else "Replace Protected PDF") },
+        title = {
+            Text(
+                when {
+                    replacingMaterial != null -> "Replace PDF File"
+                    isPyq -> "Upload Free Previous Year Paper (PYQ)"
+                    else -> "Upload Study Material PDF"
+                }
+            )
+        },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Category switcher: Paid Notes vs Free PYQ
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
+                            isPyq = false
+                            if (priceInput == "0" || priceInput.isBlank()) priceInput = "49"
+                            isFree = false
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = if (!isPyq) ButtonDefaults.outlinedButtonColors(containerColor = GoldContainerLight) else ButtonDefaults.outlinedButtonColors()
+                    ) {
+                        Text("Study Notes", style = MaterialTheme.typography.labelMedium)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            isPyq = true
+                            isFree = true
+                            priceInput = "0"
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = if (isPyq) ButtonDefaults.outlinedButtonColors(containerColor = SuccessContainer) else ButtonDefaults.outlinedButtonColors()
+                    ) {
+                        Text("Free PYQ", style = MaterialTheme.typography.labelMedium, color = SuccessGreen)
+                    }
+                }
+
                 AdminDropdownSelector("University", universities, selectedUniv, { it.name }) { selectedUniv = it }
                 AdminDropdownSelector("Programme", univProgs, selectedProg, { it.name }) { selectedProg = it }
                 AdminDropdownSelector("Academic Year", progYears, selectedYear, { it.name }) { selectedYear = it }
-                AdminDropdownSelector("Semester", yearSems, selectedSem, { it.name }) { selectedSem = it }
-                AdminDropdownSelector("Subject", semSubjects, selectedSubject, { it.name }) { selectedSubject = it }
+                if (isSingleAnnualTerm) {
+                    Surface(color = SuccessContainer, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            "Annual Year (No Semesters) — Linked directly to ${selectedYear?.name ?: "Year"}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SuccessGreen,
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
+                } else {
+                    AdminDropdownSelector("Semester", yearSems, selectedSem, { it.name }) { selectedSem = it }
+                }
+                AdminDropdownSelector("Subject", selectableSubjects, selectedSubject, { it.name }) { selectedSubject = it }
 
-                if (semSubjects.isEmpty()) {
+                if (!isPyq && rawSemSubjects.isEmpty()) {
                     Surface(color = GoldContainerLight, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            "Add a Subject under this Semester in the Academic CMS tab first.",
+                            "Add a Subject under this Year/Semester in the Academic CMS tab first.",
                             style = MaterialTheme.typography.bodySmall,
                             color = NavyDeep,
                             modifier = Modifier.padding(10.dp)
@@ -537,7 +649,7 @@ fun AdminPdfUploadDialog(
                                 Text(bundle.fileName, style = MaterialTheme.typography.titleSmall, color = NavyDeep)
                             }
                             Text(
-                                "${bundle.pageCount} pages • ${formatFileSize(bundle.fileSizeBytes)} • ${bundle.base64Chunks.size} encrypted vault chunk(s)",
+                                "${bundle.pageCount} pages • ${formatFileSize(bundle.fileSizeBytes)} • ${bundle.base64Chunks.size} vault chunk(s)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = SuccessGreen
                             )
@@ -553,33 +665,80 @@ fun AdminPdfUploadDialog(
                     }
                 }
 
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("PDF Display Title *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Description / Chapters Covered") }, maxLines = 3, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
-                    value = priceInput,
-                    onValueChange = { priceInput = it.filter(Char::isDigit) },
-                    label = { Text("Individual Price (INR ₹) *") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text(if (isPyq) "PYQ Title (e.g., Ancient History 2024 Paper) *" else "PDF Display Title *") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("admin_pdf_price_input")
+                    modifier = Modifier.fillMaxWidth()
                 )
+                if (isPyq) {
+                    OutlinedTextField(
+                        value = examYear,
+                        onValueChange = { examYear = it },
+                        label = { Text("Exam Year (e.g., 2024 or 2021–2024)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Description / Papers Covered") }, maxLines = 3, modifier = Modifier.fillMaxWidth())
+
+                SwitchRow("Completely FREE (₹0 — No Payment)", isFree) { checked ->
+                    isFree = checked
+                    if (checked) priceInput = "0" else if (priceInput == "0" || priceInput.isBlank()) priceInput = "49"
+                }
+
+                if (!isFree) {
+                    OutlinedTextField(
+                        value = priceInput,
+                        onValueChange = { priceInput = it.filter(Char::isDigit) },
+                        label = { Text("Individual Price (INR ₹) *") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("admin_pdf_price_input")
+                    )
+                }
                 SwitchRow("Publish Immediately", published) { published = it }
             }
         },
         confirmButton = {
-            val price = priceInput.toLongOrNull() ?: 0L
+            val price = if (isFree) 0L else (priceInput.toLongOrNull() ?: 0L)
+            val priceValid = isFree || price >= 1L
             Button(
                 onClick = {
                     val u = selectedUniv; val p = selectedProg; val y = selectedYear; val s = selectedSem; val sub = selectedSubject; val b = validatedBundle
                     if (u != null && p != null && y != null && s != null && sub != null && b != null) {
-                        onUpload(u.id, p.id, y.id, s.id, sub.id, title, description, price, published, b)
+                        onUpload(
+                            u.id,
+                            p.id,
+                            y.id,
+                            s.id,
+                            sub.id,
+                            title,
+                            description,
+                            price,
+                            published,
+                            if (isPyq) "PYQ" else "NOTES",
+                            isFree,
+                            examYear,
+                            b
+                        )
                     }
                 },
-                enabled = !isBusy && !inspecting && selectedSubject != null && validatedBundle != null && title.trim().length >= 2 && price >= 1L,
-                colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
+                enabled = !isBusy && !inspecting && selectedSubject != null && selectedSem != null && validatedBundle != null && title.trim().length >= 2 && priceValid,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isPyq || isFree) SuccessGreen else RoyalBluePrimary,
+                    contentColor = PureWhite
+                )
             ) {
                 if (isBusy) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = PureWhite, strokeWidth = 2.dp)
-                else Text(if (replacingMaterial == null) "Upload & Publish" else "Replace PDF")
+                else Text(
+                    when {
+                        replacingMaterial != null -> "Replace PDF"
+                        isPyq -> "Upload Free PYQ"
+                        else -> "Upload & Publish"
+                    }
+                )
             }
         },
         dismissButton = {
@@ -595,36 +754,58 @@ fun AdminPdfUploadDialog(
 fun AdminEditPdfMetadataDialog(
     material: StudyMaterial,
     onDismiss: () -> Unit,
-    onSave: (title: String, description: String, priceInr: Long, published: Boolean) -> Unit
+    onSave: (title: String, description: String, priceInr: Long, published: Boolean, materialType: String, isFree: Boolean, examYear: String) -> Unit
 ) {
     var title by remember { mutableStateOf(material.title) }
     var description by remember { mutableStateOf(material.description) }
-    var priceInput by remember { mutableStateOf(material.priceInr.toString()) }
+    var isPyq by remember { mutableStateOf(material.isPyq) }
+    var isFree by remember { mutableStateOf(material.isFreeAccess) }
+    var examYear by remember { mutableStateOf(material.examYear) }
+    var priceInput by remember { mutableStateOf(if (material.isFreeAccess) "0" else material.priceInr.toString()) }
     var published by remember { mutableStateOf(material.published) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Edit PDF Info & Price") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SwitchRow("Previous Year Paper (PYQ)", isPyq) { checked ->
+                    isPyq = checked
+                    if (checked) {
+                        isFree = true
+                        priceInput = "0"
+                    }
+                }
+                SwitchRow("Completely FREE (₹0)", isFree) { checked ->
+                    isFree = checked
+                    if (checked) priceInput = "0" else if (priceInput == "0" || priceInput.isBlank()) priceInput = "49"
+                }
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (isPyq) {
+                    OutlinedTextField(value = examYear, onValueChange = { examYear = it }, label = { Text("Exam Year (e.g., 2024)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
                 OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Description") }, maxLines = 3, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(
-                    value = priceInput,
-                    onValueChange = { priceInput = it.filter(Char::isDigit) },
-                    label = { Text("Individual Price (₹) *") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (!isFree) {
+                    OutlinedTextField(
+                        value = priceInput,
+                        onValueChange = { priceInput = it.filter(Char::isDigit) },
+                        label = { Text("Individual Price (₹) *") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 SwitchRow("Published to Students", published) { published = it }
             }
         },
         confirmButton = {
-            val price = priceInput.toLongOrNull() ?: 0L
+            val price = if (isFree) 0L else (priceInput.toLongOrNull() ?: 0L)
             Button(
-                onClick = { onSave(title, description, price, published) },
-                enabled = title.trim().length >= 2 && price >= 1L,
+                onClick = { onSave(title, description, price, published, if (isPyq) "PYQ" else "NOTES", isFree, examYear) },
+                enabled = title.trim().length >= 2 && (isFree || price >= 1L),
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
             ) { Text("Update") }
         },
@@ -804,6 +985,108 @@ fun AdminUpiPaymentConfigDialog(
                 enabled = canSave,
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
             ) { Text("Save UPI & QR Settings") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+fun AdminSupportContactDialog(
+    current: SupportContactConfig,
+    onDismiss: () -> Unit,
+    onSave: (
+        supportEmail: String,
+        whatsappNumber: String,
+        phoneNumber: String,
+        telegramLink: String,
+        supportHours: String,
+        supportNote: String
+    ) -> Unit
+) {
+    var email by remember { mutableStateOf(current.supportEmail) }
+    var whatsapp by remember { mutableStateOf(current.whatsappNumber) }
+    var phone by remember { mutableStateOf(current.phoneNumber) }
+    var telegram by remember { mutableStateOf(current.telegramLink) }
+    var hours by remember { mutableStateOf(current.supportHours.ifBlank { "Mon–Sat, 10:00 AM – 7:00 PM IST" }) }
+    var note by remember {
+        mutableStateOf(
+            current.supportNote.ifBlank {
+                "For payment verification queries, share your Transaction ID and 12-digit UTR number."
+            }
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit Customer Support Contacts") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(color = GoldContainerLight, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "Add your Gmail, WhatsApp number, Phone, or Telegram link here. Students can tap to message or email you directly from the Support page.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NavyDeep,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("Support Gmail / Email") },
+                    placeholder = { Text("e.g., rishabhsoni962@gmail.com") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("admin_support_email_input")
+                )
+                OutlinedTextField(
+                    value = whatsapp,
+                    onValueChange = { whatsapp = it },
+                    label = { Text("WhatsApp Number (with +91)") },
+                    placeholder = { Text("e.g., +91 9876543210") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("admin_support_whatsapp_input")
+                )
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it },
+                    label = { Text("Calling Phone Number (Optional)") },
+                    placeholder = { Text("e.g., +91 9876543210") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = telegram,
+                    onValueChange = { telegram = it },
+                    label = { Text("Telegram Channel / Username (Optional)") },
+                    placeholder = { Text("e.g., https://t.me/edusangam") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = hours,
+                    onValueChange = { hours = it },
+                    label = { Text("Support Timings") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("Helpdesk Message / Instructions") },
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(email, whatsapp, phone, telegram, hours, note) },
+                colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
+            ) { Text("Save Support Info") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )

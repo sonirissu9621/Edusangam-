@@ -16,6 +16,7 @@ object Routes {
     const val ACADEMIC_YEARS = "academic_years/{programmeId}"
     const val SEMESTERS = "semesters/{programmeId}/{yearId}"
     const val SUBJECTS = "subjects/{programmeId}/{yearId}/{semesterId}"
+    const val FREE_PYQS = "free_pyqs"
     const val COMING_SOON = "coming_soon"
 
     // 12–15: Paid PDF, Checkout, Payment Status & Secure Reader

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PhonelinkErase
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -71,6 +72,7 @@ import com.example.model.SecurityLog
 import com.example.model.Semester
 import com.example.model.StudyMaterial
 import com.example.model.Subject
+import com.example.model.SupportContactConfig
 import com.example.model.University
 import com.example.model.UserProfile
 import com.example.ui.components.EduTopAppBar
@@ -122,6 +124,7 @@ fun SuperAdminDashboardScreen(
     securityLogs: List<SecurityLog>,
     admins: List<AdminRecord>,
     gatewayConfig: PaymentGatewayConfig,
+    supportConfig: SupportContactConfig,
     adminViewModel: AdminViewModel,
     onPreviewPdfInReader: (String) -> Unit,
     onBack: () -> Unit
@@ -151,12 +154,16 @@ fun SuperAdminDashboardScreen(
     var editingYear by remember { mutableStateOf<AcademicYear?>(null) }
     var showSemDialog by remember { mutableStateOf(false) }
     var editingSemester by remember { mutableStateOf<Semester?>(null) }
+    var preselectedProgId by remember { mutableStateOf<String?>(null) }
+    var preselectedYearId by remember { mutableStateOf<String?>(null) }
     var showSubjectDialog by remember { mutableStateOf(false) }
     var editingSubject by remember { mutableStateOf<Subject?>(null) }
     var showUploadPdfDialog by remember { mutableStateOf(false) }
+    var uploadInitialIsPyq by remember { mutableStateOf(false) }
     var replacingPdf by remember { mutableStateOf<StudyMaterial?>(null) }
     var editingPdfMeta by remember { mutableStateOf<StudyMaterial?>(null) }
     var showGatewayConfigDialog by remember { mutableStateOf(false) }
+    var showSupportConfigDialog by remember { mutableStateOf(false) }
 
     // Dialogs
     if (showUnivDialog) {
@@ -194,39 +201,44 @@ fun SuperAdminDashboardScreen(
     if (showSemDialog) {
         AdminSemesterDialog(
             existing = editingSemester,
+            initialProgrammeId = preselectedProgId,
+            initialYearId = preselectedYearId,
             programmes = programmes,
             years = years,
-            onDismiss = { showSemDialog = false; editingSemester = null },
+            onDismiss = { showSemDialog = false; editingSemester = null; preselectedProgId = null; preselectedYearId = null },
             onSave = { uid, pid, yid, name, num, vis ->
                 adminViewModel.saveSemester(editingSemester?.id, uid, pid, yid, name, num, vis)
-                showSemDialog = false; editingSemester = null
+                showSemDialog = false; editingSemester = null; preselectedProgId = null; preselectedYearId = null
             }
         )
     }
     if (showSubjectDialog) {
         AdminSubjectDialog(
             existing = editingSubject,
+            initialProgrammeId = preselectedProgId,
+            initialYearId = preselectedYearId,
             programmes = programmes,
             years = years,
             semesters = semesters,
-            onDismiss = { showSubjectDialog = false; editingSubject = null },
+            onDismiss = { showSubjectDialog = false; editingSubject = null; preselectedProgId = null; preselectedYearId = null },
             onSave = { uid, pid, yid, sid, name, code, desc, vis ->
                 adminViewModel.saveSubject(editingSubject?.id, uid, pid, yid, sid, name, code, desc, vis)
-                showSubjectDialog = false; editingSubject = null
+                showSubjectDialog = false; editingSubject = null; preselectedProgId = null; preselectedYearId = null
             }
         )
     }
     if (showUploadPdfDialog) {
         AdminPdfUploadDialog(
             replacingMaterial = replacingPdf,
+            initialIsPyq = uploadInitialIsPyq,
             universities = universities,
             programmes = programmes,
             years = years,
             semesters = semesters,
             subjects = subjects,
             isBusy = actionState.isBusy,
-            onDismiss = { showUploadPdfDialog = false; replacingPdf = null },
-            onUpload = { uid, pid, yid, sid, subId, title, desc, price, pub, bundle ->
+            onDismiss = { showUploadPdfDialog = false; replacingPdf = null; uploadInitialIsPyq = false },
+            onUpload = { uid, pid, yid, sid, subId, title, desc, price, pub, matType, isFree, examYear, bundle ->
                 adminViewModel.uploadOrReplacePdf(
                     existingMaterialId = replacingPdf?.id,
                     universityId = uid,
@@ -239,7 +251,10 @@ fun SuperAdminDashboardScreen(
                     priceInr = price,
                     published = pub,
                     pdfBundle = bundle,
-                    onComplete = { showUploadPdfDialog = false; replacingPdf = null }
+                    materialType = matType,
+                    isFree = isFree,
+                    examYear = examYear,
+                    onComplete = { showUploadPdfDialog = false; replacingPdf = null; uploadInitialIsPyq = false }
                 )
             }
         )
@@ -248,8 +263,8 @@ fun SuperAdminDashboardScreen(
         AdminEditPdfMetadataDialog(
             material = mat,
             onDismiss = { editingPdfMeta = null },
-            onSave = { title, desc, price, pub ->
-                adminViewModel.updateMaterialInfo(mat.id, title, desc, price, pub)
+            onSave = { title, desc, price, pub, matType, isFree, examYear ->
+                adminViewModel.updateMaterialInfo(mat.id, title, desc, price, pub, matType, isFree, examYear)
                 editingPdfMeta = null
             }
         )
@@ -261,6 +276,16 @@ fun SuperAdminDashboardScreen(
             onSave = { merch, upi, qrBase64, instructions, enabled ->
                 adminViewModel.saveUpiPaymentConfig(merch, upi, qrBase64, instructions, enabled)
                 showGatewayConfigDialog = false
+            }
+        )
+    }
+    if (showSupportConfigDialog) {
+        AdminSupportContactDialog(
+            current = supportConfig,
+            onDismiss = { showSupportConfigDialog = false },
+            onSave = { email, whatsapp, phone, telegram, hours, note ->
+                adminViewModel.saveSupportContactConfig(email, whatsapp, phone, telegram, hours, note)
+                showSupportConfigDialog = false
             }
         )
     }
@@ -331,15 +356,18 @@ fun SuperAdminDashboardScreen(
                     universitiesCount = universities.size,
                     programmesCount = programmes.size,
                     subjectsCount = subjects.size,
-                    materialsCount = materials.size,
+                    materialsCount = materials.count { !it.isPyq },
+                    pyqCount = materials.count { it.isPyq || it.isFreeAccess },
                     usersCount = users.size,
                     pendingPaymentsCount = transactions.count { it.status == "PENDING" || it.status == "VERIFICATION_SUBMITTED" },
                     pendingResetsCount = resetRequests.count { it.status == "PENDING" },
                     isBusy = actionState.isBusy,
                     onInitializeUoA = { adminViewModel.initializeOfficialStructure() },
-                    onQuickUploadPdf = { replacingPdf = null; showUploadPdfDialog = true },
-                    onQuickAddSubject = { editingSubject = null; showSubjectDialog = true },
-                    onConfigureGateway = { showGatewayConfigDialog = true }
+                    onQuickUploadPdf = { replacingPdf = null; uploadInitialIsPyq = false; showUploadPdfDialog = true },
+                    onQuickUploadPyq = { replacingPdf = null; uploadInitialIsPyq = true; showUploadPdfDialog = true },
+                    onQuickAddSubject = { editingSubject = null; preselectedProgId = null; preselectedYearId = null; showSubjectDialog = true },
+                    onConfigureGateway = { showGatewayConfigDialog = true },
+                    onConfigureSupport = { showSupportConfigDialog = true }
                 )
 
                 1 -> AdminAcademicCmsTab(
@@ -355,22 +383,32 @@ fun SuperAdminDashboardScreen(
                     onAddProgramme = { editingProg = null; showProgDialog = true },
                     onEditProgramme = { editingProg = it; showProgDialog = true },
                     onDeleteProgramme = { adminViewModel.deleteProgramme(it.id) },
-                    onApplyAcademicMode = { prog, semesterWise ->
-                        adminViewModel.applyProgrammeAcademicMode(
+                    onSetYearMode = { prog, yr, semesterWise ->
+                        adminViewModel.setAcademicYearMode(
                             universityId = prog.universityId,
                             programmeId = prog.id,
-                            programmeLabel = prog.shortCode.ifBlank { prog.name },
+                            academicYear = yr,
                             semesterWise = semesterWise
                         )
                     },
                     onAddYear = { editingYear = null; showYearDialog = true },
                     onEditYear = { editingYear = it; showYearDialog = true },
                     onDeleteYear = { adminViewModel.deleteAcademicYear(it.id) },
-                    onAddSemester = { editingSemester = null; showSemDialog = true },
-                    onEditSemester = { editingSemester = it; showSemDialog = true },
+                    onAddSemesterForYear = { progId, yearId ->
+                        editingSemester = null
+                        preselectedProgId = progId
+                        preselectedYearId = yearId
+                        showSemDialog = true
+                    },
+                    onEditSemester = { editingSemester = it; preselectedProgId = it.programmeId; preselectedYearId = it.academicYearId; showSemDialog = true },
                     onDeleteSemester = { adminViewModel.deleteSemester(it.id) },
-                    onAddSubject = { editingSubject = null; showSubjectDialog = true },
-                    onEditSubject = { editingSubject = it; showSubjectDialog = true },
+                    onAddSubjectForYear = { progId, yearId ->
+                        editingSubject = null
+                        preselectedProgId = progId
+                        preselectedYearId = yearId
+                        showSubjectDialog = true
+                    },
+                    onEditSubject = { editingSubject = it; preselectedProgId = it.programmeId; preselectedYearId = it.academicYearId; showSubjectDialog = true },
                     onDeleteSubject = { adminViewModel.deleteSubject(it.id) }
                 )
 
@@ -378,9 +416,11 @@ fun SuperAdminDashboardScreen(
                     materials = materials,
                     subjects = subjects,
                     programmes = programmes,
-                    onUploadNew = { replacingPdf = null; showUploadPdfDialog = true },
+                    years = years,
+                    onUploadNewNotes = { replacingPdf = null; uploadInitialIsPyq = false; showUploadPdfDialog = true },
+                    onUploadNewPyq = { replacingPdf = null; uploadInitialIsPyq = true; showUploadPdfDialog = true },
                     onEditMeta = { editingPdfMeta = it },
-                    onReplacePdf = { replacingPdf = it; showUploadPdfDialog = true },
+                    onReplacePdf = { replacingPdf = it; uploadInitialIsPyq = it.isPyq; showUploadPdfDialog = true },
                     onPreviewPdf = { onPreviewPdfInReader(it.id) },
                     onDeletePdf = { adminViewModel.deleteMaterial(it.id) }
                 )
@@ -422,14 +462,17 @@ private fun AdminOverviewTab(
     programmesCount: Int,
     subjectsCount: Int,
     materialsCount: Int,
+    pyqCount: Int,
     usersCount: Int,
     pendingPaymentsCount: Int,
     pendingResetsCount: Int,
     isBusy: Boolean,
     onInitializeUoA: () -> Unit,
     onQuickUploadPdf: () -> Unit,
+    onQuickUploadPyq: () -> Unit,
     onQuickAddSubject: () -> Unit,
-    onConfigureGateway: () -> Unit
+    onConfigureGateway: () -> Unit,
+    onConfigureSupport: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -452,7 +495,7 @@ private fun AdminOverviewTab(
                 ) {
                     Text("First-Release Academic Bootstrap", style = MaterialTheme.typography.titleMedium, color = GoldLight)
                     Text(
-                        "Initialize University of Allahabad (Active) with BA & B.Sc. (Years 1–3, Semesters 1–6) and Coming Soon universities/programmes. Zero fake subjects are created.",
+                        "Initialize University of Allahabad (Active) with BA & B.Sc. (Years 1–3) and Coming Soon universities. You can toggle any Year (e.g., BA Year 3) to Annual / No Semesters anytime in Academic CMS.",
                         style = MaterialTheme.typography.bodySmall,
                         color = PureWhite.copy(alpha = 0.92f)
                     )
@@ -475,21 +518,16 @@ private fun AdminOverviewTab(
 
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AdminMetricCard("Universities", "$universitiesCount", Modifier.weight(1f))
-                AdminMetricCard("Programmes", "$programmesCount", Modifier.weight(1f))
+                AdminMetricCard("Notes PDFs", "$materialsCount", Modifier.weight(1f))
+                AdminMetricCard("Free PYQs", "$pyqCount", Modifier.weight(1f))
                 AdminMetricCard("Subjects", "$subjectsCount", Modifier.weight(1f))
             }
         }
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AdminMetricCard("Paid PDFs", "$materialsCount", Modifier.weight(1f))
                 AdminMetricCard("Students", "$usersCount", Modifier.weight(1f))
                 AdminMetricCard("Pending Pay", "$pendingPaymentsCount", Modifier.weight(1f))
-            }
-        }
-        item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AdminMetricCard("Device Reset Requests", "$pendingResetsCount", Modifier.weight(1f))
+                AdminMetricCard("Reset Req", "$pendingResetsCount", Modifier.weight(1f))
             }
         }
 
@@ -497,13 +535,22 @@ private fun AdminOverviewTab(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
+                    onClick = onQuickUploadPyq,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("admin_quick_upload_pyq"),
+                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = PureWhite)
+                ) {
+                    Icon(Icons.Default.UploadFile, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Upload FREE Previous Year Paper (PYQ)", fontWeight = FontWeight.Bold)
+                }
+                Button(
                     onClick = onQuickUploadPdf,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("admin_quick_upload_pdf"),
                     colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
                 ) {
                     Icon(Icons.Default.UploadFile, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Upload Paid PDF from Phone File Manager")
+                    Text("Upload Paid Study Notes PDF")
                 }
                 OutlinedButton(
                     onClick = onQuickAddSubject,
@@ -512,6 +559,14 @@ private fun AdminOverviewTab(
                     Icon(Icons.Default.Add, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text("Add New Subject to BA / B.Sc.")
+                }
+                OutlinedButton(
+                    onClick = onConfigureSupport,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("admin_quick_support_config")
+                ) {
+                    Icon(Icons.Default.SupportAgent, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Edit Customer Support (Gmail, WhatsApp & Phone)")
                 }
                 OutlinedButton(
                     onClick = onConfigureGateway,
@@ -554,84 +609,234 @@ private fun AdminAcademicCmsTab(
     onAddProgramme: () -> Unit,
     onEditProgramme: (Programme) -> Unit,
     onDeleteProgramme: (Programme) -> Unit,
-    onApplyAcademicMode: (Programme, Boolean) -> Unit,
+    onSetYearMode: (Programme, AcademicYear, Boolean) -> Unit,
     onAddYear: () -> Unit,
     onEditYear: (AcademicYear) -> Unit,
     onDeleteYear: (AcademicYear) -> Unit,
-    onAddSemester: () -> Unit,
+    onAddSemesterForYear: (programmeId: String, yearId: String) -> Unit,
     onEditSemester: (Semester) -> Unit,
     onDeleteSemester: (Semester) -> Unit,
-    onAddSubject: () -> Unit,
+    onAddSubjectForYear: (programmeId: String, yearId: String?) -> Unit,
     onEditSubject: (Subject) -> Unit,
     onDeleteSubject: (Subject) -> Unit
 ) {
     val activeProgs = remember(programmes) { programmes.filter { it.active && !it.comingSoon } }
+    var selectedProgId by remember(activeProgs) {
+        mutableStateOf(activeProgs.firstOrNull()?.id ?: programmes.firstOrNull()?.id.orEmpty())
+    }
+    val selectedProg = programmes.firstOrNull { it.id == selectedProgId } ?: activeProgs.firstOrNull() ?: programmes.firstOrNull()
+    val progYears = remember(years, selectedProg?.id) {
+        years.filter { it.programmeId == selectedProg?.id }.sortedBy { it.yearNumber }
+    }
+    val progSubjects = remember(subjects, selectedProg?.id) {
+        subjects.filter { it.programmeId == selectedProg?.id }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Structure Mode Switcher (Semester-Wise vs Annual / Year-Wise)
-        if (activeProgs.isNotEmpty()) {
-            item(key = "header_structure_mode") {
+        // Simple Programme Selector
+        if (programmes.isNotEmpty()) {
+            item(key = "cms_prog_selector") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "1. Select Programme to Edit",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = NavyDeep,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        programmes.forEach { prog ->
+                            FilterChip(
+                                selected = selectedProg?.id == prog.id,
+                                onClick = { selectedProgId = prog.id },
+                                label = {
+                                    Text(
+                                        prog.shortCode.ifBlank { prog.name },
+                                        fontWeight = if (selectedProg?.id == prog.id) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Per-Year Simple Cards (Each Year independently supports Has Semesters vs No Semesters / Annual!)
+        item(key = "header_years_simple") {
+            SectionHeader(
+                title = "${selectedProg?.shortCode ?: "Programme"} — Years & Semesters (${progYears.size})",
+                subtitle = "Tap 'No Semesters (Annual)' on any year (e.g., Year 3) to skip semesters for that year",
+                trailing = {
+                    TextButton(onClick = onAddYear) { Text("+ Year") }
+                }
+            )
+        }
+
+        if (progYears.isEmpty()) {
+            item(key = "empty_years") {
+                EmptyAcademicState(
+                    title = "No Academic Years Yet",
+                    description = "Tap '+ Year' above or use Initialize Structure on the Overview tab.",
+                    actionLabel = "Add Year",
+                    onAction = onAddYear
+                )
+            }
+        } else {
+            itemsIndexed(progYears, key = { idx, y -> "year_card_${idx}_${y.id}" }) { _, yr ->
+                val yearSemsAll = semesters.filter { it.academicYearId == yr.id }
+                val visibleSems = yearSemsAll.filter { it.visible }
+                val isAnnualYear = visibleSems.size == 1 && (
+                    visibleSems.first().id.contains("_annual_", ignoreCase = true) ||
+                        visibleSems.first().name.contains("Annual", ignoreCase = true)
+                    )
+                val yearSubjectCount = progSubjects.count { it.academicYearId == yr.id }
+
                 Card(
                     modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.6f))
+                    border = BorderStroke(1.dp, if (isAnnualYear) SuccessGreen.copy(alpha = 0.55f) else GoldPrimary.copy(alpha = 0.55f))
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            "Academic Structure Mode (Semester-Wise / Annual)",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = NavyDeep,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            "Switch BA or B.Sc. between Semester-Wise (Sem 1–6) and Annual / Year-Wise (Year 1–3 direct subjects) anytime, or edit individual Years & Semesters below.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        activeProgs.forEach { prog ->
-                            val visibleSems = semesters.filter { it.programmeId == prog.id && it.visible }
-                            val isAnnualMode = visibleSems.isNotEmpty() && visibleSems.all {
-                                it.id.contains("_annual_") || it.name.contains("Annual", ignoreCase = true)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "${selectedProg?.shortCode.orEmpty()} • ${yr.name}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = NavyDeep,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    "$yearSubjectCount Subject(s) • ${if (yr.visible) "Visible" else "Hidden"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                            StatusPill(
+                                text = if (isAnnualYear) "NO SEMESTERS" else "${visibleSems.size} SEM(S)",
+                                containerColor = if (isAnnualYear) SuccessContainer else GoldContainerLight,
+                                contentColor = if (isAnnualYear) SuccessGreen else NavyDeep
+                            )
+                            IconButton(onClick = { onEditYear(yr) }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Default.Edit, contentDescription = "Edit ${yr.name}", tint = NavyPrimary, modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { onDeleteYear(yr) }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Default.Delete, contentDescription = "Delete ${yr.name}", tint = ErrorCrimson, modifier = Modifier.size(18.dp))
+                            }
+                        }
+
+                        // 1-Tap Per-Year Toggle!
+                        if (selectedProg != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { onSetYearMode(selectedProg, yr, true) },
+                                    enabled = !isBusy,
+                                    modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                                    colors = if (!isAnnualYear) {
+                                        ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
+                                    } else {
+                                        ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = NavyDeep)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                                 ) {
-                                    Text(
-                                        "${prog.shortCode.ifBlank { prog.name }} Mode",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = NavyDeep
-                                    )
-                                    StatusPill(
-                                        text = if (isAnnualMode) "ANNUAL (YEAR-WISE)" else "SEMESTER-WISE",
-                                        containerColor = GoldContainerLight,
-                                        contentColor = NavyDeep
-                                    )
+                                    Text("Has Semesters", style = MaterialTheme.typography.labelMedium)
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(
-                                        onClick = { onApplyAcademicMode(prog, true) },
-                                        enabled = !isBusy,
-                                        modifier = Modifier.weight(1f)
+                                Button(
+                                    onClick = { onSetYearMode(selectedProg, yr, false) },
+                                    enabled = !isBusy,
+                                    modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                                    colors = if (isAnnualYear) {
+                                        ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = PureWhite)
+                                    } else {
+                                        ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = NavyDeep)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                ) {
+                                    Text("No Semesters (Annual)", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+
+                        // Show Semesters inside this Year OR Direct Annual Notice
+                        if (isAnnualYear) {
+                            Surface(
+                                color = SuccessContainer.copy(alpha = 0.6f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    "Students tapping ${yr.name} go straight to Subjects (no Semester screen).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SuccessGreen,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        } else {
+                            visibleSems.sortedBy { it.semesterNumber }.forEach { sem ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("Semester-Wise", style = MaterialTheme.typography.labelMedium)
+                                        Text(
+                                            sem.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(onClick = { onEditSemester(sem) }, modifier = Modifier.size(34.dp)) {
+                                            Icon(Icons.Default.Edit, contentDescription = "Edit ${sem.name}", tint = NavyPrimary, modifier = Modifier.size(16.dp))
+                                        }
+                                        IconButton(onClick = { onDeleteSemester(sem) }, modifier = Modifier.size(34.dp)) {
+                                            Icon(Icons.Default.Delete, contentDescription = "Delete ${sem.name}", tint = ErrorCrimson, modifier = Modifier.size(16.dp))
+                                        }
                                     }
-                                    OutlinedButton(
-                                        onClick = { onApplyAcademicMode(prog, false) },
-                                        enabled = !isBusy,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text("Annual (Year-Wise)", style = MaterialTheme.typography.labelMedium)
-                                    }
+                                }
+                            }
+                        }
+
+                        // Quick Add buttons for this Year
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (!isAnnualYear && selectedProg != null) {
+                                OutlinedButton(
+                                    onClick = { onAddSemesterForYear(selectedProg.id, yr.id) },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("+ Add Semester", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            if (selectedProg != null) {
+                                OutlinedButton(
+                                    onClick = { onAddSubjectForYear(selectedProg.id, yr.id) },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("+ Add Subject", style = MaterialTheme.typography.labelMedium)
                                 }
                             }
                         }
@@ -640,7 +845,42 @@ private fun AdminAcademicCmsTab(
             }
         }
 
-        // Universities
+        // Subjects for selected programme
+        item(key = "header_subjects") {
+            SectionHeader(
+                title = "${selectedProg?.shortCode ?: "Programme"} Subjects (${progSubjects.size})",
+                subtitle = "Real university subjects added by Owner",
+                trailing = {
+                    TextButton(
+                        onClick = { onAddSubjectForYear(selectedProg?.id.orEmpty(), null) },
+                        modifier = Modifier.testTag("admin_cms_add_subject")
+                    ) { Text("+ Subject") }
+                }
+            )
+        }
+        if (progSubjects.isEmpty()) {
+            item(key = "empty_subjects") {
+                EmptyAcademicState(
+                    title = "No Subjects Added Yet",
+                    description = "Tap '+ Add Subject' on any Year card above to add real subjects.",
+                    actionLabel = "Add First Subject",
+                    onAction = { onAddSubjectForYear(selectedProg?.id.orEmpty(), null) }
+                )
+            }
+        } else {
+            itemsIndexed(progSubjects, key = { idx, sub -> "sub_${idx}_${sub.id}" }) { _, sub ->
+                val yearName = years.firstOrNull { it.id == sub.academicYearId }?.name.orEmpty()
+                val semName = semesters.firstOrNull { it.id == sub.semesterId }?.name.orEmpty()
+                AdminListRowCard(
+                    title = sub.name,
+                    subtitle = listOf(yearName, semName, sub.subjectCode).filter { it.isNotBlank() }.joinToString(" • "),
+                    onEdit = { onEditSubject(sub) },
+                    onDelete = { onDeleteSubject(sub) }
+                )
+            }
+        }
+
+        // Universities & Programmes (clean management below)
         item(key = "header_universities") {
             SectionHeader("Universities (${universities.size})", trailing = {
                 TextButton(onClick = onAddUniversity) { Text("+ Add") }
@@ -655,7 +895,6 @@ private fun AdminAcademicCmsTab(
             )
         }
 
-        // Programmes
         item(key = "header_programmes") {
             SectionHeader("Programmes (${programmes.size})", trailing = {
                 TextButton(onClick = onAddProgramme) { Text("+ Add") }
@@ -668,67 +907,6 @@ private fun AdminAcademicCmsTab(
                 onEdit = { onEditProgramme(p) },
                 onDelete = { onDeleteProgramme(p) }
             )
-        }
-
-        // Academic Years (Editable & Deletable!)
-        item(key = "header_years") {
-            SectionHeader("Academic Years (${years.size})", subtitle = "Tap Edit to rename, reorder or hide/show", trailing = {
-                TextButton(onClick = onAddYear) { Text("+ Year") }
-            })
-        }
-        itemsIndexed(years, key = { idx, y -> "year_${idx}_${y.id}" }) { _, y ->
-            val progCode = programmes.firstOrNull { it.id == y.programmeId }?.shortCode ?: y.programmeId
-            AdminListRowCard(
-                title = "${y.name} ($progCode)",
-                subtitle = "Order #${y.yearNumber} • ${if (y.visible) "VISIBLE" else "HIDDEN"}",
-                onEdit = { onEditYear(y) },
-                onDelete = { onDeleteYear(y) }
-            )
-        }
-
-        // Semesters / Terms (Editable & Deletable!)
-        item(key = "header_semesters") {
-            SectionHeader("Semesters / Terms (${semesters.size})", subtitle = "Edit labels, hide extra semesters or add custom terms", trailing = {
-                TextButton(onClick = onAddSemester) { Text("+ Sem") }
-            })
-        }
-        itemsIndexed(semesters, key = { idx, s -> "sem_${idx}_${s.id}" }) { _, s ->
-            val progCode = programmes.firstOrNull { it.id == s.programmeId }?.shortCode ?: s.programmeId
-            val yearName = years.firstOrNull { it.id == s.academicYearId }?.name ?: s.academicYearId
-            AdminListRowCard(
-                title = "${s.name} ($progCode)",
-                subtitle = "$yearName • Order #${s.semesterNumber} • ${if (s.visible) "VISIBLE" else "HIDDEN"}",
-                onEdit = { onEditSemester(s) },
-                onDelete = { onDeleteSemester(s) }
-            )
-        }
-
-        // Subjects
-        item(key = "header_subjects") {
-            SectionHeader("Subjects (${subjects.size})", subtitle = "Real university subjects added by Owner", trailing = {
-                TextButton(onClick = onAddSubject, modifier = Modifier.testTag("admin_cms_add_subject")) { Text("+ Subject") }
-            })
-        }
-        if (subjects.isEmpty()) {
-            item(key = "empty_subjects") {
-                EmptyAcademicState(
-                    title = "No Subjects Added Yet",
-                    description = "Tap '+ Subject' above to add real University of Allahabad BA or B.Sc. subjects.",
-                    actionLabel = "Add First Subject",
-                    onAction = onAddSubject
-                )
-            }
-        } else {
-            itemsIndexed(subjects, key = { idx, sub -> "sub_${idx}_${sub.id}" }) { _, sub ->
-                val progCode = programmes.firstOrNull { it.id == sub.programmeId }?.shortCode.orEmpty()
-                val semName = semesters.firstOrNull { it.id == sub.semesterId }?.name.orEmpty()
-                AdminListRowCard(
-                    title = sub.name,
-                    subtitle = listOf(progCode, semName, sub.subjectCode).filter { it.isNotBlank() }.joinToString(" • "),
-                    onEdit = { onEditSubject(sub) },
-                    onDelete = { onDeleteSubject(sub) }
-                )
-            }
         }
     }
 }
@@ -768,52 +946,111 @@ private fun AdminPdfVaultTab(
     materials: List<StudyMaterial>,
     subjects: List<Subject>,
     programmes: List<Programme>,
-    onUploadNew: () -> Unit,
+    years: List<AcademicYear>,
+    onUploadNewNotes: () -> Unit,
+    onUploadNewPyq: () -> Unit,
     onEditMeta: (StudyMaterial) -> Unit,
     onReplacePdf: (StudyMaterial) -> Unit,
     onPreviewPdf: (StudyMaterial) -> Unit,
     onDeletePdf: (StudyMaterial) -> Unit
 ) {
+    var filterMode by remember { mutableStateOf("ALL") }
+    val filteredMaterials = remember(materials, filterMode) {
+        when (filterMode) {
+            "PYQ" -> materials.filter { it.isPyq || it.isFreeAccess }
+            "NOTES" -> materials.filter { !it.isPyq && !it.isFreeAccess }
+            else -> materials
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item(key = "vault_upload_btn") {
-            Button(
-                onClick = onUploadNew,
+        item(key = "vault_upload_btns") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onUploadNewPyq,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .testTag("admin_vault_upload_pyq_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = PureWhite)
+                ) {
+                    Icon(Icons.Default.UploadFile, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Upload FREE Previous Year Paper (PYQ)", fontWeight = FontWeight.Bold)
+                }
+                Button(
+                    onClick = onUploadNewNotes,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .testTag("admin_vault_upload_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
+                ) {
+                    Icon(Icons.Default.UploadFile, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Upload Paid Study Notes PDF")
+                }
+            }
+        }
+
+        item(key = "vault_filters") {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .testTag("admin_vault_upload_button"),
-                colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Default.UploadFile, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Upload New Study Material PDF")
+                FilterChip(
+                    selected = filterMode == "ALL",
+                    onClick = { filterMode = "ALL" },
+                    label = { Text("All (${materials.size})") }
+                )
+                FilterChip(
+                    selected = filterMode == "PYQ",
+                    onClick = { filterMode = "PYQ" },
+                    label = { Text("Free PYQs (${materials.count { it.isPyq || it.isFreeAccess }})") }
+                )
+                FilterChip(
+                    selected = filterMode == "NOTES",
+                    onClick = { filterMode = "NOTES" },
+                    label = { Text("Paid Notes (${materials.count { !it.isPyq && !it.isFreeAccess }})") }
+                )
             }
         }
 
         item(key = "vault_header") {
-            SectionHeader("Upload History & Individual Pricing", subtitle = "${materials.size} PDF(s) in private vault")
+            SectionHeader("Upload History & Pricing", subtitle = "${filteredMaterials.size} PDF(s) shown")
         }
 
-        if (materials.isEmpty()) {
+        if (filteredMaterials.isEmpty()) {
             item(key = "vault_empty") {
                 EmptyAcademicState(
                     icon = Icons.Default.PictureAsPdf,
-                    title = "Private PDF Vault Is Empty",
-                    description = "Select any PDF from your Android phone's file manager, assign it to a Subject, set its individual ₹ price, preview it, and publish."
+                    title = "No PDFs In This Section Yet",
+                    description = "Upload a FREE Previous Year Question Paper (PYQ) or a Paid Study Notes PDF from your phone's file manager."
                 )
             }
         } else {
-            itemsIndexed(materials, key = { idx, mat -> "mat_${idx}_${mat.id}" }) { _, mat ->
-                val subName = subjects.firstOrNull { it.id == mat.subjectId }?.name ?: mat.subjectId
+            itemsIndexed(filteredMaterials, key = { idx, mat -> "mat_${idx}_${mat.id}" }) { _, mat ->
+                val subName = subjects.firstOrNull { it.id == mat.subjectId }?.name
+                    ?: if (mat.subjectId == "general_pyq") "General PYQ" else mat.subjectId
                 val progCode = programmes.firstOrNull { it.id == mat.programmeId }?.shortCode.orEmpty()
+                val yearName = years.firstOrNull { it.id == mat.academicYearId }?.name.orEmpty()
+                val badgeLabel = buildString {
+                    if (mat.isPyq) append("PYQ") else append("NOTES")
+                    if (mat.examYear.isNotBlank()) append(" ${mat.examYear}")
+                    append(" • ")
+                    append(if (mat.isFreeAccess) "FREE" else "₹${mat.priceInr}")
+                    if (!mat.published) append(" (HIDDEN)")
+                }
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    border = BorderStroke(1.dp, if (mat.isFreeAccess) SuccessGreen.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline)
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
@@ -822,14 +1059,27 @@ private fun AdminPdfVaultTab(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             StatusPill(
-                                text = if (mat.published) "PUBLISHED • ₹${mat.priceInr}" else "UNPUBLISHED • ₹${mat.priceInr}",
-                                containerColor = if (mat.published) SuccessContainer else WarningContainer,
-                                contentColor = if (mat.published) SuccessGreen else WarningAmber
+                                text = badgeLabel,
+                                containerColor = when {
+                                    !mat.published -> WarningContainer
+                                    mat.isFreeAccess -> SuccessContainer
+                                    else -> GoldContainerLight
+                                },
+                                contentColor = when {
+                                    !mat.published -> WarningAmber
+                                    mat.isFreeAccess -> SuccessGreen
+                                    else -> NavyDeep
+                                }
                             )
                             Text("${mat.pageCount}p • ${formatFileSize(mat.fileSizeBytes)}", style = MaterialTheme.typography.labelSmall)
                         }
                         Text(mat.title, style = MaterialTheme.typography.titleMedium)
-                        Text("$progCode • $subName • Uploaded ${formatTimestamp(mat.createdAt)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            listOf(progCode, yearName, subName).filter { it.isNotBlank() }.joinToString(" • ") +
+                                " • Uploaded ${formatTimestamp(mat.createdAt)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { onPreviewPdf(mat) }, modifier = Modifier.weight(1f)) {
                                 Icon(Icons.Default.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -839,7 +1089,7 @@ private fun AdminPdfVaultTab(
                             OutlinedButton(onClick = { onEditMeta(mat) }, modifier = Modifier.weight(1f)) {
                                 Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Price/Info")
+                                Text("Edit Info")
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

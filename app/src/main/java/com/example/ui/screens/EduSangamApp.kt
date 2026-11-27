@@ -247,9 +247,11 @@ private fun GuestExplorerShell(
                     userName = null,
                     purchases = emptyList(),
                     materialsCount = 0,
+                    pyqCount = 0,
                     onOpenUniversityOfAllahabad = { navController.navigate(Routes.UNIVERSITY_UOA) },
                     onOpenBaProgramme = { navController.navigate(Routes.PROGRAMME_BA) },
                     onOpenBscProgramme = { navController.navigate(Routes.PROGRAMME_BSC) },
+                    onOpenFreePyqs = { navController.navigate(Routes.FREE_PYQS) },
                     onOpenMyLibrary = { navController.navigate(Routes.MY_LIBRARY) },
                     onOpenComingSoon = { navController.navigate(Routes.COMING_SOON) },
                     onOpenAbout = { navController.navigate(Routes.ABOUT) },
@@ -296,6 +298,19 @@ private fun GuestExplorerShell(
                     onViewAllYears = {},
                     onSignIn = onRequestSignIn,
                     onOpenAdmin = onRequestSignIn,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable(Routes.FREE_PYQS) {
+                FreePyqHubScreen(
+                    accessLevel = AccessLevel.GUEST,
+                    programmes = emptyList(),
+                    years = emptyList(),
+                    subjects = emptyList(),
+                    materials = emptyList(),
+                    onReadFreePdf = {},
+                    onSignIn = onRequestSignIn,
+                    onOpenAdminUploadPyq = onRequestSignIn,
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -509,9 +524,29 @@ private fun VerifiedMainAppNavigation(
     val purchasesState by catalogViewModel.myPurchases.collectAsStateWithLifecycle()
     val transactionsState by catalogViewModel.myTransactions.collectAsStateWithLifecycle()
     val gatewayConfig by catalogViewModel.gatewayConfig.collectAsStateWithLifecycle()
+    val supportConfig by catalogViewModel.supportConfig.collectAsStateWithLifecycle()
     val checkoutState by catalogViewModel.checkoutState.collectAsStateWithLifecycle()
     val readerState by catalogViewModel.readerState.collectAsStateWithLifecycle()
     val sessionUi by sessionViewModel.uiState.collectAsStateWithLifecycle()
+    var showInlineSupportEdit by remember { mutableStateOf(false) }
+
+    if (showInlineSupportEdit && adminViewModel != null) {
+        AdminSupportContactDialog(
+            current = supportConfig,
+            onDismiss = { showInlineSupportEdit = false },
+            onSave = { email, whatsapp, phone, telegram, hours, note ->
+                adminViewModel.saveSupportContactConfig(
+                    supportEmail = email,
+                    whatsappNumber = whatsapp,
+                    phoneNumber = phone,
+                    telegramLink = telegram,
+                    supportHours = hours,
+                    supportNote = note
+                )
+                showInlineSupportEdit = false
+            }
+        )
+    }
 
     val universities = (universitiesState as? UiState.Success)?.data.orEmpty()
     val programmes = (programmesState as? UiState.Success)?.data.orEmpty()
@@ -586,9 +621,11 @@ private fun VerifiedMainAppNavigation(
                     userName = profile.fullName,
                     purchases = purchases,
                     materialsCount = materials.size,
+                    pyqCount = materials.count { it.isPyq || it.isFreeAccess },
                     onOpenUniversityOfAllahabad = { navController.navigate(Routes.UNIVERSITY_UOA) },
                     onOpenBaProgramme = { navController.navigate(Routes.PROGRAMME_BA) },
                     onOpenBscProgramme = { navController.navigate(Routes.PROGRAMME_BSC) },
+                    onOpenFreePyqs = { navController.navigate(Routes.FREE_PYQS) },
                     onOpenMyLibrary = { navController.navigate(Routes.MY_LIBRARY) },
                     onOpenComingSoon = { navController.navigate(Routes.COMING_SOON) },
                     onOpenAbout = { navController.navigate(Routes.ABOUT) },
@@ -623,6 +660,7 @@ private fun VerifiedMainAppNavigation(
                     programmeTitle = "Bachelor of Arts (BA)",
                     programmeCode = "BA",
                     years = years.filter { it.visible || isSuperAdmin },
+                    semesters = semesters,
                     accessLevel = accessLevel,
                     onSelectYear = { yr -> openYearOrSingleTerm(EduSangamConstants.PROG_BA_ID, yr.id) },
                     onViewAllYears = { navController.navigate(Routes.academicYears(EduSangamConstants.PROG_BA_ID)) },
@@ -639,11 +677,27 @@ private fun VerifiedMainAppNavigation(
                     programmeTitle = "Bachelor of Science (B.Sc.)",
                     programmeCode = "B.Sc.",
                     years = years.filter { it.visible || isSuperAdmin },
+                    semesters = semesters,
                     accessLevel = accessLevel,
                     onSelectYear = { yr -> openYearOrSingleTerm(EduSangamConstants.PROG_BSC_ID, yr.id) },
                     onViewAllYears = { navController.navigate(Routes.academicYears(EduSangamConstants.PROG_BSC_ID)) },
                     onSignIn = {},
                     onOpenAdmin = { navController.navigate(Routes.SUPER_ADMIN_DASHBOARD) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 8B. Free Previous Year Question Papers (PYQ) Hub
+            composable(Routes.FREE_PYQS) {
+                FreePyqHubScreen(
+                    accessLevel = accessLevel,
+                    programmes = programmes,
+                    years = years,
+                    subjects = subjects,
+                    materials = materials,
+                    onReadFreePdf = { mat -> navController.navigate(Routes.pdfReader(mat.id)) },
+                    onSignIn = {},
+                    onOpenAdminUploadPyq = { navController.navigate(Routes.SUPER_ADMIN_DASHBOARD) },
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -881,9 +935,14 @@ private fun VerifiedMainAppNavigation(
             composable(Routes.CONTACT_SUPPORT) {
                 ContactSupportScreen(
                     isSignedIn = true,
+                    isSuperAdmin = isSuperAdmin,
+                    supportConfig = supportConfig,
                     currentDeviceId = profile.registeredDeviceId,
                     isSubmitting = sessionUi.isSubmitting,
                     feedbackMessage = sessionUi.feedbackMessage,
+                    onEditSupportConfig = if (isSuperAdmin && adminViewModel != null) {
+                        { showInlineSupportEdit = true }
+                    } else null,
                     onSubmitDeviceResetRequest = { reason ->
                         sessionViewModel.submitDeviceResetRequest(profile.registeredDeviceId, reason)
                     },
@@ -929,6 +988,7 @@ private fun VerifiedMainAppNavigation(
                         securityLogs = (logsState as? UiState.Success)?.data.orEmpty(),
                         admins = (adminsState as? UiState.Success)?.data.orEmpty(),
                         gatewayConfig = gatewayConfig,
+                        supportConfig = supportConfig,
                         adminViewModel = adminViewModel,
                         onPreviewPdfInReader = { matId -> navController.navigate(Routes.pdfReader(matId)) },
                         onBack = { navController.popBackStack() }

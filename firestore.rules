@@ -161,7 +161,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'universityId', 'programmeId', 'academicYearId', 'semesterId', 'subjectId',
-          'title', 'description', 'priceInr', 'pageCount', 'fileSizeBytes', 'chunkCount',
+          'title', 'description', 'priceInr', 'materialType', 'isFree', 'examYear',
+          'pageCount', 'fileSizeBytes', 'chunkCount',
           'sha256Checksum', 'published', 'uploadedBy', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.universityId) &&
@@ -171,7 +172,13 @@ service cloud.firestore {
         isValidId(data.subjectId) &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 200 &&
         isOptionalString(data, 'description', 1000) &&
-        data.priceInr is int && data.priceInr >= 1 && data.priceInr <= 100000 &&
+        (!('materialType' in data) || data.materialType in ['NOTES', 'PYQ']) &&
+        (!('isFree' in data) || data.isFree is bool) &&
+        isOptionalString(data, 'examYear', 40) &&
+        data.priceInr is int && (
+          (data.priceInr == 0 && ('isFree' in data) && data.isFree == true) ||
+          (data.priceInr >= 1 && data.priceInr <= 100000)
+        ) &&
         data.pageCount is int && data.pageCount >= 1 && data.pageCount <= 5000 &&
         data.fileSizeBytes is int && data.fileSizeBytes >= 1 && data.fileSizeBytes <= 52428800 &&
         data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 120 &&
@@ -256,6 +263,21 @@ service cloud.firestore {
         isOptionalString(data, 'paymentInstructions', 400) &&
         data.currency is string && data.currency.size() >= 2 && data.currency.size() <= 10 &&
         data.enabled is bool &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSupportConfig(data) {
+      return data.keys().hasAll(['updatedAt']) &&
+        data.keys().hasOnly([
+          'supportEmail', 'whatsappNumber', 'phoneNumber', 'telegramLink',
+          'supportHours', 'supportNote', 'updatedAt'
+        ]) &&
+        isOptionalString(data, 'supportEmail', 160) &&
+        isOptionalString(data, 'whatsappNumber', 40) &&
+        isOptionalString(data, 'phoneNumber', 40) &&
+        isOptionalString(data, 'telegramLink', 240) &&
+        isOptionalString(data, 'supportHours', 120) &&
+        isOptionalString(data, 'supportNote', 600) &&
         isValidTimestamp(data.updatedAt);
     }
 
@@ -424,17 +446,25 @@ service cloud.firestore {
     match /study_materials/{materialId} {
       allow get: if isSignedIn() && isValidId(materialId) && (existing().published == true || isAdmin());
       allow list: if isSignedIn() && (resource.data.published == true || isAdmin());
-      allow create: if isAdmin() && isValidId(materialId) && isValidStudyMaterial(incoming()) &&
-        exists(/databases/$(database)/documents/subjects/$(incoming().subjectId));
+      allow create: if isAdmin() && isValidId(materialId) && isValidStudyMaterial(incoming()) && (
+        incoming().subjectId == 'general_pyq' ||
+        exists(/databases/$(database)/documents/subjects/$(incoming().subjectId))
+      );
       allow update: if isAdmin() && isValidId(materialId) && isValidStudyMaterial(incoming()) &&
         incoming().createdAt == existing().createdAt;
       allow delete: if isAdmin() && isValidId(materialId);
     }
 
-    // --- PRIVATE PDF VAULT (GATED PER INDIVIDUAL VERIFIED PURCHASE) ---
+    // --- PRIVATE PDF VAULT (GATED PER VERIFIED PURCHASE OR PUBLISHED FREE PYQ) ---
     match /pdf_vault/{materialId}/chunks/{chunkId} {
       allow get: if isSignedIn() && isValidId(materialId) && isValidId(chunkId) && (
         isAdmin() ||
+        (
+          exists(/databases/$(database)/documents/study_materials/$(materialId)) &&
+          get(/databases/$(database)/documents/study_materials/$(materialId)).data.published == true &&
+          get(/databases/$(database)/documents/study_materials/$(materialId)).data.isFree == true &&
+          get(/databases/$(database)/documents/study_materials/$(materialId)).data.priceInr == 0
+        ) ||
         (
           exists(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(materialId)) &&
           get(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(materialId)).data.status == 'VERIFIED'
@@ -481,11 +511,14 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(transactionId);
     }
 
-    // --- PUBLIC PAYMENT GATEWAY CONFIG (ADMIN WRITE ONLY) ---
+    // --- PUBLIC PAYMENT GATEWAY & SUPPORT CONFIG (ADMIN WRITE ONLY) ---
     match /app_config/{configId} {
       allow get: if isSignedIn() && isValidId(configId);
       allow list: if isAdmin();
-      allow create, update: if isAdmin() && isValidId(configId) && isValidGatewayConfig(incoming());
+      allow create, update: if isAdmin() && isValidId(configId) && (
+        (configId == 'support_contact' && isValidSupportConfig(incoming())) ||
+        (configId != 'support_contact' && isValidGatewayConfig(incoming()))
+      );
       allow delete: if isAdmin() && isValidId(configId);
     }
 

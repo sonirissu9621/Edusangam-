@@ -134,6 +134,9 @@ data class StudyMaterial(
     val title: String = "",
     val description: String = "",
     val priceInr: Long = 0L,
+    val materialType: String = "NOTES",
+    val isFree: Boolean = false,
+    val examYear: String = "",
     val pageCount: Long = 1L,
     val fileSizeBytes: Long = 0L,
     val chunkCount: Long = 1L,
@@ -142,7 +145,10 @@ data class StudyMaterial(
     val uploadedBy: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val isPyq: Boolean get() = materialType.equals("PYQ", ignoreCase = true)
+    val isFreeAccess: Boolean get() = isFree || priceInr <= 0L
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -226,12 +232,27 @@ data class SecurityLog(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class SupportContactConfig(
+    @DocumentId val id: String = "",
+    val supportEmail: String = "",
+    val whatsappNumber: String = "",
+    val phoneNumber: String = "",
+    val telegramLink: String = "",
+    val supportHours: String = "Mon–Sat, 10:00 AM – 7:00 PM IST",
+    val supportNote: String = "For payment verification queries, share your Transaction ID and 12-digit UTR number.",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
 object EduSangamConstants {
     const val BOOTSTRAPPED_SUPER_ADMIN_EMAIL = "rishabhsoni962@gmail.com"
     const val UOA_UNIVERSITY_ID = "univ_allahabad"
     const val PROG_BA_ID = "prog_uoa_ba"
     const val PROG_BSC_ID = "prog_uoa_bsc"
     const val PAYMENT_CONFIG_DOC_ID = "payment_gateway"
+    const val SUPPORT_CONFIG_DOC_ID = "support_contact"
+    const val GENERAL_PYQ_SUBJECT_ID = "general_pyq"
     const val COMING_SOON_TEXT = "Coming Soon – We're working hard to bring this programme to EDUSANGAM."
     const val DEVICE_MISMATCH_TEXT = "This account is already registered on another device. Only one device is allowed per account."
 }

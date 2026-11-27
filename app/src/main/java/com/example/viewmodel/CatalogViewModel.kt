@@ -13,6 +13,7 @@ import com.example.model.Programme
 import com.example.model.Semester
 import com.example.model.StudyMaterial
 import com.example.model.Subject
+import com.example.model.SupportContactConfig
 import com.example.model.UiState
 import com.example.model.University
 import com.example.model.UserPurchase
@@ -106,6 +107,21 @@ class CatalogViewModel(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(5000L),
                 initialValue = PaymentGatewayConfig()
+            )
+
+    val supportConfig: StateFlow<SupportContactConfig> =
+        repository.observeSupportContactConfig()
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                emit(SupportContactConfig())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = SupportContactConfig()
             )
 
     private val _checkoutState = MutableStateFlow(CheckoutUiState())

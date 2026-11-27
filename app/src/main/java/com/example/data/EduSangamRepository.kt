@@ -13,6 +13,7 @@ import com.example.model.SecurityLog
 import com.example.model.Semester
 import com.example.model.StudyMaterial
 import com.example.model.Subject
+import com.example.model.SupportContactConfig
 import com.example.model.University
 import com.example.model.UserProfile
 import com.example.model.UserPurchase
@@ -1120,6 +1121,104 @@ class EduSangamRepository(
         }
     }
 
+    /**
+     * Switches ONE specific Academic Year (e.g., BA 3rd Year only!) between:
+     * - semesterWise = true  -> Has Semesters (shows/creates Semesters for that year, hides Annual term)
+     * - semesterWise = false -> No Semesters / Annual (hides all Semesters for that year, ensures 1 Annual container so subjects open directly!)
+     */
+    suspend fun setAcademicYearMode(
+        universityId: String,
+        programmeId: String,
+        academicYear: AcademicYear,
+        semesterWise: Boolean
+    ): Result<Unit> {
+        return try {
+            requireUserId()
+            val existingSems = db.collection("semesters")
+                .whereEqualTo("academicYearId", academicYear.id)
+                .get()
+                .await()
+                .documents
+
+            val annualDocs = existingSems.filter { doc ->
+                val docName = doc.getString("name").orEmpty()
+                doc.id.contains("_annual_", ignoreCase = true) ||
+                    docName.contains("annual", ignoreCase = true)
+            }
+            val regularDocs = existingSems.filter { doc ->
+                annualDocs.none { it.id == doc.id }
+            }
+
+            if (!semesterWise) {
+                // Switch THIS year to No Semesters (Annual / Direct Subjects)
+                for (doc in regularDocs) {
+                    doc.reference.update(
+                        mapOf("visible" to false, "updatedAt" to FieldValue.serverTimestamp())
+                    ).await()
+                }
+                if (annualDocs.isNotEmpty()) {
+                    annualDocs.forEachIndexed { idx, doc ->
+                        doc.reference.update(
+                            mapOf("visible" to (idx == 0), "updatedAt" to FieldValue.serverTimestamp())
+                        ).await()
+                    }
+                } else {
+                    val annualId = "sem_annual_${sanitizeId(academicYear.id)}"
+                    db.collection("semesters").document(annualId).set(
+                        mapOf(
+                            "universityId" to universityId,
+                            "programmeId" to programmeId,
+                            "academicYearId" to academicYear.id,
+                            "name" to "${academicYear.name} (Annual)".take(80),
+                            "semesterNumber" to academicYear.yearNumber.coerceIn(1L, 20L),
+                            "visible" to true,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            } else {
+                // Switch THIS year to Semester-Wise
+                for (doc in annualDocs) {
+                    doc.reference.update(
+                        mapOf("visible" to false, "updatedAt" to FieldValue.serverTimestamp())
+                    ).await()
+                }
+                if (regularDocs.isNotEmpty()) {
+                    for (doc in regularDocs) {
+                        doc.reference.update(
+                            mapOf("visible" to true, "updatedAt" to FieldValue.serverTimestamp())
+                        ).await()
+                    }
+                } else {
+                    val semStart = ((academicYear.yearNumber - 1L).coerceAtLeast(0L) * 2L + 1L).coerceIn(1L, 19L)
+                    for (offset in 0L..1L) {
+                        val semNum = (semStart + offset).coerceIn(1L, 20L)
+                        val semId = "sem_${sanitizeId(academicYear.id)}_$semNum"
+                        db.collection("semesters").document(semId).set(
+                            mapOf(
+                                "universityId" to universityId,
+                                "programmeId" to programmeId,
+                                "academicYearId" to academicYear.id,
+                                "name" to "Semester $semNum",
+                                "semesterNumber" to semNum,
+                                "visible" to true,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "semesters")
+            Result.failure(e)
+        }
+    }
+
     suspend fun saveSubject(
         existingId: String?,
         universityId: String,
@@ -1186,10 +1285,18 @@ class EduSangamRepository(
         description: String,
         priceInr: Long,
         published: Boolean,
-        pdfBundle: ValidatedPdfBundle
+        pdfBundle: ValidatedPdfBundle,
+        materialType: String = "NOTES",
+        isFree: Boolean = false,
+        examYear: String = ""
     ): Result<String> {
         val materialId = existingMaterialId?.takeIf { it.isNotBlank() }
             ?: "mat_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+        val normalizedType = if (materialType.equals("PYQ", ignoreCase = true)) "PYQ" else "NOTES"
+        val effectiveFree = isFree || priceInr <= 0L
+        val effectivePrice = if (effectiveFree) 0L else priceInr.coerceIn(1L, 100000L)
+        val cleanExamYear = examYear.trim().take(40)
+
         return try {
             val adminUid = requireUserId()
             val adminEmail = auth.currentUser?.email.orEmpty().ifBlank { "admin@edusangam.app" }
@@ -1228,7 +1335,10 @@ class EduSangamRepository(
                         "subjectId" to subjectId,
                         "title" to title.trim().take(200),
                         "description" to description.trim().take(1000),
-                        "priceInr" to priceInr.coerceIn(1L, 100000L),
+                        "priceInr" to effectivePrice,
+                        "materialType" to normalizedType,
+                        "isFree" to effectiveFree,
+                        "examYear" to cleanExamYear,
                         "pageCount" to pdfBundle.pageCount.toLong().coerceAtLeast(1L),
                         "fileSizeBytes" to pdfBundle.fileSizeBytes.coerceAtLeast(1L),
                         "chunkCount" to pdfBundle.base64Chunks.size.toLong().coerceAtLeast(1L),
@@ -1244,7 +1354,10 @@ class EduSangamRepository(
                     mapOf(
                         "title" to title.trim().take(200),
                         "description" to description.trim().take(1000),
-                        "priceInr" to priceInr.coerceIn(1L, 100000L),
+                        "priceInr" to effectivePrice,
+                        "materialType" to normalizedType,
+                        "isFree" to effectiveFree,
+                        "examYear" to cleanExamYear,
                         "pageCount" to pdfBundle.pageCount.toLong().coerceAtLeast(1L),
                         "fileSizeBytes" to pdfBundle.fileSizeBytes.coerceAtLeast(1L),
                         "chunkCount" to pdfBundle.base64Chunks.size.toLong().coerceAtLeast(1L),
@@ -1262,7 +1375,7 @@ class EduSangamRepository(
                 eventType = "PDF_UPLOADED",
                 deviceId = "admin_console",
                 deviceName = "Super Admin Console",
-                details = "${if (existingMaterialId == null) "Uploaded" else "Replaced"} PDF '$title' (₹$priceInr, ${pdfBundle.pageCount} pages)"
+                details = "${if (existingMaterialId == null) "Uploaded" else "Replaced"} $normalizedType '$title' (${if (effectiveFree) "FREE" else "₹$effectivePrice"}, ${pdfBundle.pageCount} pages)"
             )
             Result.success(materialId)
         } catch (e: CancellationException) {
@@ -1278,16 +1391,25 @@ class EduSangamRepository(
         title: String,
         description: String,
         priceInr: Long,
-        published: Boolean
+        published: Boolean,
+        materialType: String = "NOTES",
+        isFree: Boolean = false,
+        examYear: String = ""
     ): Result<Unit> {
         val cleanId = sanitizeId(materialId)
+        val normalizedType = if (materialType.equals("PYQ", ignoreCase = true)) "PYQ" else "NOTES"
+        val effectiveFree = isFree || priceInr <= 0L
+        val effectivePrice = if (effectiveFree) 0L else priceInr.coerceIn(1L, 100000L)
         return try {
             requireUserId()
             db.collection("study_materials").document(cleanId).update(
                 mapOf(
                     "title" to title.trim().take(200),
                     "description" to description.trim().take(1000),
-                    "priceInr" to priceInr.coerceIn(1L, 100000L),
+                    "priceInr" to effectivePrice,
+                    "materialType" to normalizedType,
+                    "isFree" to effectiveFree,
+                    "examYear" to examYear.trim().take(40),
                     "published" to published,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -1425,6 +1547,53 @@ class EduSangamRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             db.collection("app_config").document(EduSangamConstants.PAYMENT_CONFIG_DOC_ID).set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeSupportContactConfig(): Flow<SupportContactConfig> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("app_config").document(EduSangamConstants.SUPPORT_CONFIG_DOC_ID)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(SupportContactConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?: SupportContactConfig()
+                    } else {
+                        SupportContactConfig()
+                    }
+                }
+                .logAndRethrow(OperationType.GET, "app_config/${EduSangamConstants.SUPPORT_CONFIG_DOC_ID}", uid)
+        )
+    }
+
+    suspend fun saveSupportContactConfig(
+        supportEmail: String,
+        whatsappNumber: String,
+        phoneNumber: String,
+        telegramLink: String,
+        supportHours: String,
+        supportNote: String
+    ): Result<Unit> {
+        val path = "app_config/${EduSangamConstants.SUPPORT_CONFIG_DOC_ID}"
+        return try {
+            requireUserId()
+            val payload = mapOf(
+                "supportEmail" to supportEmail.trim().take(160),
+                "whatsappNumber" to whatsappNumber.trim().take(40),
+                "phoneNumber" to phoneNumber.trim().take(40),
+                "telegramLink" to telegramLink.trim().take(240),
+                "supportHours" to supportHours.trim().take(120),
+                "supportNote" to supportNote.trim().take(600),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("app_config").document(EduSangamConstants.SUPPORT_CONFIG_DOC_ID).set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
