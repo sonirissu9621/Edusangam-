@@ -188,6 +188,7 @@ test("3. User registration, PII isolation, and single-device immutability enforc
 test("4. Super Admin academic CMS, individual PDF pricing & strict individual vault gating", async () => {
   const adminDb = adminContext().firestore();
   const studentADb = studentContext(STUDENT_A_UID, "studenta@example.com").firestore();
+  const studentBDb = studentContext(STUDENT_B_UID, "studentb@example.com").firestore();
   const now = pastDate(8000);
 
   // Normal student CANNOT create university or upload PDFs
@@ -354,9 +355,27 @@ test("4. Super Admin academic CMS, individual PDF pricing & strict individual va
       materialTitle: "Unit 1 Complete Notes PDF",
       transactionId: "TXN_FAKE",
       amountInr: 49,
-      status: "VERIFIED",
+      paymentStatus: "SUCCESS",
       verifiedBy: STUDENT_A_UID,
       purchasedAt: now,
+    })
+  );
+
+  // Student A CANNOT write admin permissions or upload PDFs
+  await assertFails(
+    studentADb.collection("admins").doc(STUDENT_A_UID).set({
+      email: "studenta@example.com",
+      displayName: "Hacker",
+      grantedBy: STUDENT_A_UID,
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    studentADb.collection("pdf_vault").doc("mat_1").collection("chunks").doc("chunk_1").set({
+      materialId: "mat_1",
+      chunkIndex: 1,
+      payloadBase64: "JVBERi0xLjQK",
+      updatedAt: now,
     })
   );
 
@@ -379,7 +398,7 @@ test("4. Super Admin academic CMS, individual PDF pricing & strict individual va
   // Student A CANNOT self-verify transaction
   await assertFails(
     studentADb.collection("transactions").doc("TXN_001").update({
-      status: "VERIFIED",
+      status: "SUCCESS",
       updatedAt: pastDate(1000),
     })
   );
@@ -393,24 +412,32 @@ test("4. Super Admin academic CMS, individual PDF pricing & strict individual va
     })
   );
 
-  // Super Admin verifies transaction and unlocks ONLY mat_1 for Student A
+  // Super Admin verifies transaction and unlocks ONLY mat_1 for Student A using canonical paymentStatus='SUCCESS'
   await assertSucceeds(
     adminDb.collection("transactions").doc("TXN_001").update({
-      status: "VERIFIED",
+      status: "SUCCESS",
       updatedAt: pastDate(500),
     })
   );
   await assertSucceeds(
     adminDb.collection("users").doc(STUDENT_A_UID).collection("purchases").doc("mat_1").set({
+      purchaseId: "PUR_TXN_001",
       userId: STUDENT_A_UID,
+      studentUid: STUDENT_A_UID,
+      productId: "PROD_MAT_1",
       materialId: "mat_1",
+      pdfId: "mat_1",
       materialTitle: "Unit 1 Complete Notes PDF",
       subjectName: "Ancient History Paper I",
       programmeName: "Bachelor of Arts (BA)",
       transactionId: "TXN_001",
       amountInr: 49,
-      status: "VERIFIED",
+      amount: 49,
+      currency: "INR",
+      paymentStatus: "SUCCESS",
       verifiedBy: ADMIN_UID,
+      createdAt: pastDate(500),
+      verifiedAt: pastDate(500),
       purchasedAt: pastDate(500),
     })
   );
@@ -421,6 +448,24 @@ test("4. Super Admin academic CMS, individual PDF pricing & strict individual va
   );
   await assertFails(
     studentADb.collection("pdf_vault").doc("mat_2").collection("chunks").doc("chunk_0").get()
+  );
+
+  // Student B CANNOT read Student A's purchases OR Student A's unlocked PDF!
+  await assertFails(
+    studentBDb.collection("users").doc(STUDENT_A_UID).collection("purchases").doc("mat_1").get()
+  );
+  await assertFails(
+    studentBDb.collection("pdf_vault").doc("mat_1").collection("chunks").doc("chunk_0").get()
+  );
+
+  // Revoking Student A's purchase (paymentStatus = 'REVOKED') IMMEDIATELY revokes PDF access!
+  await assertSucceeds(
+    adminDb.collection("users").doc(STUDENT_A_UID).collection("purchases").doc("mat_1").update({
+      paymentStatus: "REVOKED",
+    })
+  );
+  await assertFails(
+    studentADb.collection("pdf_vault").doc("mat_1").collection("chunks").doc("chunk_0").get()
   );
 
   // Student A's scoped transaction query succeeds; unfiltered query fails
@@ -524,3 +569,289 @@ test("6. UPI & QR Scanner payment config is admin-write only and readable by sig
     studentADb.collection("app_config").doc("payment_gateway").get()
   );
 });
+
+test("7. Automated Payment anti-tampering & webhook_events client lockout", async () => {
+  const studentADb = studentContext(STUDENT_A_UID, "studenta@example.com").firestore();
+  const adminDb = adminContext().firestore();
+  const now = pastDate(3000);
+
+  // Seed study_materials/mat_1 so the referential integrity check passes
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("study_materials").doc("mat_1").set({
+      subjectId: "subj_hist",
+      productId: "PROD_MAT_1",
+      title: "BA Ancient History Notes",
+      priceInr: 99,
+      isFree: false,
+      published: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  // Student A creates PENDING transaction
+  await assertSucceeds(
+    studentADb.collection("transactions").doc("TXN_RZP_001").set({
+      userId: STUDENT_A_UID,
+      userEmail: "studenta@example.com",
+      productId: "PROD_MAT_1",
+      materialId: "mat_1",
+      materialTitle: "BA Ancient History Notes",
+      amountInr: 99,
+      currency: "INR",
+      gatewayProvider: "Razorpay UPI QR",
+      status: "PENDING",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Student A CANNOT set status to SUCCESS or VERIFIED
+  await assertFails(
+    studentADb.collection("transactions").doc("TXN_RZP_001").update({
+      status: "SUCCESS",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    studentADb.collection("transactions").doc("TXN_RZP_001").update({
+      status: "VERIFIED",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Neither Student nor Admin client SDK can access webhook_events (Cloud Functions Admin SDK only)
+  await assertFails(studentADb.collection("webhook_events").doc("evt_1").get());
+  await assertFails(studentADb.collection("webhook_events").doc("evt_1").set({ eventId: "evt_1" }));
+  await assertFails(adminDb.collection("webhook_events").doc("evt_1").set({ eventId: "evt_1" }));
+});
+
+test("8. Live Chat Support strict student isolation & anti-admin-impersonation", async () => {
+  const studentADb = studentContext(STUDENT_A_UID, "studenta@example.com").firestore();
+  const studentBDb = studentContext(STUDENT_B_UID, "studentb@example.com").firestore();
+  const adminDb = adminContext().firestore();
+  const now = pastDate(3000);
+
+  // Student A creates their own chat thread
+  await assertSucceeds(
+    studentADb.collection("support_chats").doc(STUDENT_A_UID).set({
+      studentUid: STUDENT_A_UID,
+      studentName: "Aarav Sharma",
+      studentEmail: "studenta@example.com",
+      lastMessage: "Hello Admin, need help with BA notes.",
+      lastMessageSenderRole: "student",
+      lastMessageAt: now,
+      unreadByAdmin: 1,
+      unreadByStudent: 0,
+      status: "OPEN",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Student A sends a valid student message
+  await assertSucceeds(
+    studentADb.collection("support_chats").doc(STUDENT_A_UID).collection("messages").doc("msg_1").set({
+      conversationId: STUDENT_A_UID,
+      studentUid: STUDENT_A_UID,
+      senderUid: STUDENT_A_UID,
+      senderName: "Aarav Sharma",
+      senderRole: "student",
+      text: "Hello Admin, need help with BA notes.",
+      status: "SENT",
+      createdAt: now,
+    })
+  );
+
+  // Student A CANNOT impersonate Admin in chat messages!
+  await assertFails(
+    studentADb.collection("support_chats").doc(STUDENT_A_UID).collection("messages").doc("msg_spoof").set({
+      conversationId: STUDENT_A_UID,
+      studentUid: STUDENT_A_UID,
+      senderUid: STUDENT_A_UID,
+      senderName: "Fake Admin",
+      senderRole: "admin",
+      text: "I am admin",
+      status: "SENT",
+      createdAt: now,
+    })
+  );
+
+  // Student B CANNOT read Student A's chat, read messages, or list support_chats!
+  await assertFails(studentBDb.collection("support_chats").doc(STUDENT_A_UID).get());
+  await assertFails(studentBDb.collection("support_chats").get());
+  await assertFails(
+    studentBDb.collection("support_chats").doc(STUDENT_A_UID).collection("messages").doc("msg_1").get()
+  );
+
+  // Admin CAN list all support chats, reply as admin, mark student msg READ, and update admin_presence
+  await assertSucceeds(adminDb.collection("support_chats").get());
+  await assertSucceeds(
+    adminDb.collection("support_chats").doc(STUDENT_A_UID).collection("messages").doc("msg_1").update({
+      status: "READ",
+      readAt: pastDate(1200),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("support_chats").doc(STUDENT_A_UID).collection("messages").doc("msg_2").set({
+      conversationId: STUDENT_A_UID,
+      studentUid: STUDENT_A_UID,
+      senderUid: ADMIN_UID,
+      senderName: "EDUSANGAM Admin",
+      senderRole: "admin",
+      text: "Hi Aarav! How can I help?",
+      status: "DELIVERED",
+      createdAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("support_chats").doc(STUDENT_A_UID).update({
+      lastMessage: "Hi Aarav! How can I help?",
+      lastMessageSenderRole: "admin",
+      lastMessageAt: pastDate(1000),
+      unreadByAdmin: 0,
+      unreadByStudent: 1,
+      updatedAt: pastDate(1000),
+    })
+  );
+  // Student A CAN mark Admin's reply as READ and clear own unreadByStudent counter
+  await assertSucceeds(
+    studentADb.collection("support_chats").doc(STUDENT_A_UID).collection("messages").doc("msg_2").update({
+      status: "READ",
+      readAt: pastDate(700),
+    })
+  );
+  await assertSucceeds(
+    studentADb.collection("support_chats").doc(STUDENT_A_UID).update({
+      unreadByStudent: 0,
+      updatedAt: pastDate(700),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("admin_presence").set({
+      online: true,
+      statusText: "Online • Live Support Available",
+      updatedBy: ADMIN_UID,
+      updatedAt: pastDate(500),
+    })
+  );
+  // Student CANNOT modify admin_presence, only read it
+  await assertSucceeds(studentADb.collection("app_config").doc("admin_presence").get());
+  await assertFails(
+    studentADb.collection("app_config").doc("admin_presence").set({
+      online: false,
+      statusText: "Hacked",
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
+test("9. Admin Broadcast Notifications & Student Read-Only Inbox Enforcement", async () => {
+  const studentADb = studentContext(STUDENT_A_UID, "studenta@example.com").firestore();
+  const studentBDb = studentContext(STUDENT_B_UID, "studentb@example.com").firestore();
+  const adminDb = adminContext().firestore();
+  const now = pastDate(3000);
+
+  // Student A CANNOT create master broadcast notifications or inject into user inboxes!
+  await assertFails(
+    studentADb.collection("notifications").doc("bcast_fake").set({
+      title: "Fake Alert",
+      message: "Hacked broadcast",
+      audienceType: "ALL",
+      sentBy: STUDENT_A_UID,
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    studentADb.collection("users").doc(STUDENT_A_UID).collection("notifications").doc("bcast_fake").set({
+      notificationId: "bcast_fake",
+      userId: STUDENT_A_UID,
+      title: "Fake",
+      message: "Fake",
+      read: false,
+      createdAt: now,
+    })
+  );
+
+  // Admin CAN create master broadcast and deliver to Student A inbox
+  await assertSucceeds(
+    adminDb.collection("notifications").doc("bcast_1").set({
+      title: "BA 3rd Year Notes Live",
+      message: "New History notes are now available.",
+      audienceType: "ALL",
+      targetUids: [],
+      targetGroup: "",
+      destinationType: "COURSE",
+      destinationId: "BA",
+      destinationLabel: "Open BA Programme",
+      sentBy: ADMIN_UID,
+      sentByEmail: ADMIN_EMAIL,
+      recipientCount: 1,
+      pushSentCount: 0,
+      pushFailedCount: 0,
+      archived: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(STUDENT_A_UID).collection("notifications").doc("bcast_1").set({
+      notificationId: "bcast_1",
+      userId: STUDENT_A_UID,
+      title: "BA 3rd Year Notes Live",
+      message: "New History notes are now available.",
+      audienceType: "ALL",
+      destinationType: "COURSE",
+      destinationId: "BA",
+      destinationLabel: "Open BA Programme",
+      read: false,
+      createdAt: now,
+    })
+  );
+
+  // Student B CANNOT read Student A's notifications
+  await assertFails(
+    studentBDb.collection("users").doc(STUDENT_A_UID).collection("notifications").doc("bcast_1").get()
+  );
+
+  // Student A CAN read own notification and mark it read: true
+  await assertSucceeds(
+    studentADb.collection("users").doc(STUDENT_A_UID).collection("notifications").doc("bcast_1").get()
+  );
+  await assertSucceeds(
+    studentADb.collection("users").doc(STUDENT_A_UID).collection("notifications").doc("bcast_1").update({
+      read: true,
+      readAt: pastDate(500),
+    })
+  );
+
+  // Student A CANNOT tamper with notification title or message
+  await assertFails(
+    studentADb.collection("users").doc(STUDENT_A_UID).collection("notifications").doc("bcast_1").update({
+      title: "Tampered Title",
+    })
+  );
+});
+
+test("10. FCM device tokens are strictly owner-scoped", async () => {
+  const studentADb = studentContext(STUDENT_A_UID, "studenta@example.com").firestore();
+  const studentBDb = studentContext(STUDENT_B_UID, "studentb@example.com").firestore();
+  const now = pastDate(2000);
+
+  await assertSucceeds(
+    studentADb.collection("users").doc(STUDENT_A_UID).collection("fcm_tokens").doc("tok_abc").set({
+      token: "fcm_live_token_sample_1234567890",
+      deviceId: "dev_android_001",
+      deviceName: "Pixel 8",
+      platform: "android",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    studentBDb.collection("users").doc(STUDENT_A_UID).collection("fcm_tokens").doc("tok_abc").get()
+  );
+  await assertSucceeds(
+    studentADb.collection("users").doc(STUDENT_A_UID).collection("fcm_tokens").doc("tok_abc").delete()
+  );
+});
+

@@ -32,14 +32,19 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -105,6 +110,9 @@ fun HomeDashboardScreen(
     purchases: List<UserPurchase>,
     materialsCount: Int,
     pyqCount: Int = 0,
+    unreadNotificationCount: Int = 0,
+    onOpenNotifications: () -> Unit = {},
+    onOpenMyPurchases: () -> Unit = {},
     onOpenUniversityOfAllahabad: () -> Unit,
     onOpenBaProgramme: () -> Unit,
     onOpenBscProgramme: () -> Unit,
@@ -131,6 +139,7 @@ fun HomeDashboardScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -164,12 +173,39 @@ fun HomeDashboardScreen(
                         Text("Sign In")
                     }
                 } else {
-                    StatusPill(
-                        text = if (accessLevel == AccessLevel.SUPER_ADMIN) "OWNER" else "VERIFIED",
-                        containerColor = SkyBlueLight,
-                        contentColor = RoyalBlueDeep,
-                        icon = Icons.Default.Verified
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        IconButton(
+                            onClick = onOpenNotifications,
+                            modifier = Modifier.testTag("student_notification_bell_button")
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (unreadNotificationCount > 0) {
+                                        Badge {
+                                            Text(
+                                                text = if (unreadNotificationCount > 99) "99+" else "$unreadNotificationCount"
+                                            )
+                                        }
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Notifications,
+                                    contentDescription = "Notifications",
+                                    tint = RoyalBlueDeep
+                                )
+                            }
+                        }
+                        StatusPill(
+                            text = if (accessLevel == AccessLevel.SUPER_ADMIN) "OWNER" else "VERIFIED",
+                            containerColor = SkyBlueLight,
+                            contentColor = RoyalBlueDeep,
+                            icon = Icons.Default.Verified
+                        )
+                    }
                 }
             }
         }
@@ -349,7 +385,49 @@ fun HomeDashboardScreen(
             }
         }
 
-        // My Library Snapshot Card
+        // My Library & My Purchases Snapshot Cards
+        item {
+            Card(
+                onClick = onOpenMyPurchases,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_my_purchases_card"),
+                colors = CardDefaults.cardColors(containerColor = PureWhite),
+                border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.65f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(GoldContainerLight),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.ShoppingBag, contentDescription = null, tint = GoldDark)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("My Purchases", style = MaterialTheme.typography.titleMedium, color = NavyDeep, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (accessLevel == AccessLevel.GUEST) {
+                                "Sign in to view your purchased study PDFs & payment receipts."
+                            } else if (purchases.isEmpty()) {
+                                "No purchased PDFs yet • Only verified purchases appear here"
+                            } else {
+                                "${purchases.size} verified PDF purchase(s) • Tap to open or view receipts"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = GoldDark)
+                }
+            }
+        }
+
         item {
             Card(
                 onClick = onOpenMyLibrary,

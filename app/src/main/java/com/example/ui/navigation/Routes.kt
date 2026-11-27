@@ -25,16 +25,20 @@ object Routes {
     const val PAYMENT_STATUS = "payment_status/{transactionId}"
     const val PDF_READER = "pdf_reader/{materialId}"
 
-    // 16–19, 21–22: Library, History, Profile & Info
+    // 16–19, 21–22: Library, History, Profile, Support Chat & Notifications
     const val MY_LIBRARY = "my_library"
     const val MY_PURCHASES = "my_purchases"
     const val PAYMENT_HISTORY = "payment_history"
     const val MY_PROFILE = "my_profile"
     const val ABOUT = "about_edusangam"
     const val CONTACT_SUPPORT = "contact_support"
+    const val LIVE_CHAT = "live_chat"
+    const val NOTIFICATIONS = "notifications"
 
-    // 24: Super Admin Owner Console
+    // 24–26: Super Admin Owner Console, Broadcast Notifications & Chat Thread
     const val SUPER_ADMIN_DASHBOARD = "super_admin_dashboard"
+    const val ADMIN_BROADCAST_NOTIFICATIONS = "admin_broadcast_notifications"
+    const val ADMIN_CHAT_THREAD = "admin_chat_thread/{studentUid}"
 
     fun academicYears(programmeId: String) = "academic_years/$programmeId"
     fun semesters(programmeId: String, yearId: String) = "semesters/$programmeId/$yearId"
@@ -43,4 +47,5 @@ object Routes {
     fun checkout(materialId: String) = "checkout/$materialId"
     fun paymentStatus(transactionId: String) = "payment_status/$transactionId"
     fun pdfReader(materialId: String) = "pdf_reader/$materialId"
+    fun adminChatThread(studentUid: String) = "admin_chat_thread/$studentUid"
 }

@@ -310,8 +310,11 @@ fun CheckoutScreen(
     alreadyOwned: Boolean,
     gatewayConfig: PaymentGatewayConfig,
     checkoutState: CheckoutUiState,
+    activeTransaction: PaymentTransaction? = null,
     onCreateOrder: () -> Unit,
+    onRetryOrder: () -> Unit = onCreateOrder,
     onSubmitReference: (transactionId: String, reference: String) -> Unit,
+    onOpenPdfReader: (String) -> Unit = {},
     onOpenLibrary: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -323,7 +326,8 @@ fun CheckoutScreen(
 
     val hasUpiId = gatewayConfig.upiMerchantHandle.isNotBlank()
     val hasCustomQr = gatewayConfig.qrImageBase64.isNotBlank()
-    val isUpiReady = gatewayConfig.enabled && (hasUpiId || hasCustomQr)
+    val isRazorpayActive = gatewayConfig.razorpayEnabled && gatewayConfig.cloudFunctionsBaseUrl.isNotBlank()
+    val isUpiReady = isRazorpayActive || (gatewayConfig.enabled && (hasUpiId || hasCustomQr))
 
     // Default to Exact-Amount Dynamic UPI QR whenever UPI ID is set so exact ₹ price auto-fills on scan!
     var preferCustomQr by remember(hasCustomQr, hasUpiId) {
@@ -334,7 +338,7 @@ fun CheckoutScreen(
         UpiQrManager.decodeBase64ToBitmap(gatewayConfig.qrImageBase64)
     }
 
-    // Auto-create the pending order immediately so tapping Buy Now goes straight to live ₹ UPI / QR payment!
+    // Auto-create or restore pending order immediately so tapping Buy Now goes straight to live ₹ UPI / QR payment!
     LaunchedEffect(material?.id, isUpiReady, alreadyOwned) {
         if (material != null && isUpiReady && !alreadyOwned &&
             checkoutState.activeTransactionId == null && !checkoutState.isProcessing
@@ -424,21 +428,62 @@ fun CheckoutScreen(
                 }
             }
 
-            if (alreadyOwned) {
+            if (alreadyOwned || activeTransaction?.isSuccessful == true) {
                 Surface(color = SuccessContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Duplicate Purchase Prevented", style = MaterialTheme.typography.titleMedium, color = SuccessGreen)
                         Text(
-                            "You have already purchased and unlocked this PDF. No additional payment is needed.",
+                            text = if (activeTransaction?.isSuccessful == true) "Payment Successful & PDF Unlocked!" else "Already Purchased & Unlocked",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = SuccessGreen,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Your purchase of '${material.title}' is verified on the backend. Tap below to open it immediately inside EDUSANGAM.",
                             style = MaterialTheme.typography.bodySmall,
                             color = NavyDeep
                         )
                         Button(
-                            onClick = onOpenLibrary,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen)
+                            onClick = { onOpenPdfReader(material.id) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("checkout_open_unlocked_pdf_button"),
+                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = PureWhite)
                         ) {
-                            Text("Open in My Library")
+                            Icon(Icons.Default.MenuBook, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("View Unlocked PDF Now")
+                        }
+                        OutlinedButton(
+                            onClick = onOpenLibrary,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                        ) {
+                            Text("Go to My Library")
+                        }
+                    }
+                }
+                return@Column
+            }
+
+            if (activeTransaction?.isFailedLike == true) {
+                Surface(color = ErrorContainerLight, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = if (activeTransaction.status == "EXPIRED") "Payment Order Expired" else "Payment Failed",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = ErrorCrimson,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = activeTransaction.failureReason.ifBlank {
+                                "Your payment could not be confirmed on the backend. No PDF was unlocked. You can safely retry below."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NavyDeep
+                        )
+                        Button(
+                            onClick = onRetryOrder,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("checkout_retry_payment_button"),
+                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
+                        ) {
+                            Text("Retry Payment • ₹${material.priceInr}")
                         }
                     }
                 }
@@ -522,6 +567,81 @@ fun CheckoutScreen(
                             text = if (isUpiReady) "Proceed to UPI / QR Scanner • ₹${material.priceInr}" else "UPI / QR Not Configured Yet",
                             fontWeight = FontWeight.Bold
                         )
+                    }
+                }
+            } else if (checkoutState.isAutomatedRazorpay) {
+                val txnId = checkoutState.activeTransactionId
+                val rzpQrLink = checkoutState.qrCodeUrl ?: activeTransaction?.qrCodeUrl
+                val rzpUpiUrl = checkoutState.checkoutUrl ?: activeTransaction?.upiIntentUrl
+                val rzpQrBitmap = remember(rzpUpiUrl) {
+                    rzpUpiUrl?.takeIf { it.isNotBlank() }?.let { UpiQrManager.generateQrBitmap(it, sizePx = 600) }
+                }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = PureWhite),
+                    border = BorderStroke(1.5.dp, RoyalBluePrimary)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        StatusPill("AUTOMATED RAZORPAY UPI • PENDING", WarningContainer, WarningAmber)
+                        Text(
+                            text = "Secure UPI QR Payment • ₹${material.priceInr}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = NavyDeep,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Order: $txnId • Ref: ${checkoutState.paymentReference ?: activeTransaction?.paymentReference.orEmpty()}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GoldDark,
+                            textAlign = TextAlign.Center
+                        )
+                        if (rzpQrBitmap != null) {
+                            Image(
+                                bitmap = rzpQrBitmap.asImageBitmap(),
+                                contentDescription = "Razorpay Automated UPI QR Code",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(220.dp)
+                            )
+                        }
+                        if (!rzpQrLink.isNullOrBlank()) {
+                            Button(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(rzpQrLink)))
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("open_razorpay_qr_link_button"),
+                                colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
+                            ) {
+                                Icon(Icons.Default.QrCode2, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Open Razorpay UPI QR • ₹${material.priceInr}")
+                            }
+                        }
+                        Surface(
+                            color = IceBlueMist,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Listening live for backend webhook confirmation… As soon as Razorpay confirms your UPI payment on the server, this exact PDF unlocks automatically.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RoyalBlueDeep,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onRetryOrder,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                        ) {
+                            Text("Generate New Payment Order")
+                        }
                     }
                 }
             } else {
@@ -822,6 +942,7 @@ fun PaymentStatusScreen(
     isSubmittingUtr: Boolean = false,
     utrErrorMessage: String? = null,
     onSubmitPendingUtr: ((String) -> Unit)? = null,
+    onRetryPayment: ((materialId: String) -> Unit)? = null,
     onOpenPdfReader: (materialId: String) -> Unit,
     onOpenMyLibrary: () -> Unit,
     onOpenPaymentHistory: () -> Unit,
@@ -831,34 +952,46 @@ fun PaymentStatusScreen(
     var pendingUtrInput by remember(transactionId) { mutableStateOf("") }
     val status = transaction?.status ?: "PENDING"
     val (icon, bg, fg, heading, subtitle) = when (status) {
-        "VERIFIED" -> StatusVisuals(
+        "VERIFIED", "SUCCESS" -> StatusVisuals(
             Icons.Default.CheckCircle,
             SuccessContainer,
             SuccessGreen,
-            "UPI Payment Verified & PDF Unlocked!",
-            "Your individual PDF license has been verified and added to My Library."
+            "Payment Successful & PDF Unlocked!",
+            "Your individual PDF license has been verified on the backend and added to My Purchases & My Library."
+        )
+        "EXPIRED" -> StatusVisuals(
+            Icons.Default.Error,
+            WarningContainer,
+            ErrorCrimson,
+            "Payment Order Expired",
+            transaction?.failureReason?.ifBlank { "This UPI QR payment session expired before payment was completed. Please retry to generate a new order." }
+                ?: "Payment session expired."
         )
         "FAILED", "CANCELLED" -> StatusVisuals(
             Icons.Default.Error,
             ErrorContainerLight,
             ErrorCrimson,
             "Payment Not Verified",
-            transaction?.failureReason?.ifBlank { "UPI transaction could not be verified or was cancelled. No PDF was unlocked." }
-                ?: "UPI transaction failed or was cancelled."
+            transaction?.failureReason?.ifBlank { "Payment could not be verified or was cancelled. No PDF was unlocked. You may retry below." }
+                ?: "Payment failed or was cancelled."
         )
         "PENDING" -> StatusVisuals(
             Icons.Default.HourglassTop,
             WarningContainer,
             WarningAmber,
-            "Submit Your 12-Digit UPI UTR",
-            "Order $transactionId is waiting for your 12-digit UPI UTR / Reference Number. Submit it below so Admin can verify your payment and unlock the PDF."
+            if (transaction?.razorpayOrderId?.isNotBlank() == true) "Awaiting Backend Payment Confirmation" else "Submit Your 12-Digit UPI UTR",
+            if (transaction?.razorpayOrderId?.isNotBlank() == true) {
+                "Order $transactionId is waiting for secure backend webhook confirmation. Once confirmed, your PDF unlocks automatically."
+            } else {
+                "Order $transactionId is waiting for your 12-digit UPI UTR / Reference Number. Submit it below so Admin can verify your payment and unlock the PDF."
+            }
         )
         else -> StatusVisuals(
             Icons.Default.HourglassTop,
             WarningContainer,
             WarningAmber,
             "Awaiting UPI Payment Verification",
-            "Your UPI UTR reference has been recorded under $transactionId. Once verified by EDUSANGAM Super Admin, this PDF unlocks automatically in My Library."
+            "Your UPI UTR reference has been recorded under $transactionId. Once verified, this PDF unlocks automatically in My Library."
         )
     }
 
@@ -897,8 +1030,9 @@ fun PaymentStatusScreen(
                 textAlign = TextAlign.Center
             )
 
-            // Allow submitting UTR directly here if student paid and returned later while status is PENDING!
-            if (status == "PENDING" && onSubmitPendingUtr != null) {
+            // Allow submitting UTR directly here ONLY for manual UPI orders (never for automated Razorpay orders!)
+            val isAutomatedRazorpayTxn = transaction?.razorpayOrderId?.isNotBlank() == true
+            if (status == "PENDING" && !isAutomatedRazorpayTxn && onSubmitPendingUtr != null) {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -969,7 +1103,7 @@ fun PaymentStatusScreen(
                 }
             }
 
-            if (status == "VERIFIED" && transaction != null) {
+            if ((status == "VERIFIED" || status == "SUCCESS") && transaction != null) {
                 Button(
                     onClick = { onOpenPdfReader(transaction.materialId) },
                     modifier = Modifier
@@ -981,6 +1115,19 @@ fun PaymentStatusScreen(
                     Icon(Icons.Default.MenuBook, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text("Open Unlocked PDF Now")
+                }
+            } else if ((status == "FAILED" || status == "EXPIRED" || status == "CANCELLED") &&
+                transaction != null && onRetryPayment != null
+            ) {
+                Button(
+                    onClick = { onRetryPayment(transaction.materialId) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .testTag("status_retry_payment_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = NavyDeep)
+                ) {
+                    Text("Retry Payment • ₹${transaction.amountInr}", fontWeight = FontWeight.Bold)
                 }
             }
 

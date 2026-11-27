@@ -260,8 +260,9 @@ fun PremiumPriceBadge(priceInr: Long, unlocked: Boolean) {
 @Composable
 fun TransactionStatusPill(status: String) {
     val (bg, fg) = when (status.uppercase()) {
-        "VERIFIED", "APPROVED" -> SuccessContainer to SuccessGreen
+        "VERIFIED", "SUCCESS", "APPROVED" -> SuccessContainer to SuccessGreen
         "PENDING", "VERIFICATION_SUBMITTED" -> WarningContainer to WarningAmber
+        "EXPIRED" -> WarningContainer to ErrorCrimson
         else -> ErrorContainerLight to ErrorCrimson
     }
     StatusPill(text = status.replace("_", " "), containerColor = bg, contentColor = fg)

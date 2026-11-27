@@ -197,7 +197,8 @@ fun MyLibraryScreen(
 }
 
 /**
- * Screen 17: My Purchases — Detailed entitlement records per individual PDF.
+ * Screen 17: My Purchases — Detailed verified entitlement records per individual PDF.
+ * Strictly shows ONLY PDFs purchased and verified for the signed-in student.
  */
 @Composable
 fun MyPurchasesScreen(
@@ -205,11 +206,13 @@ fun MyPurchasesScreen(
     onReadPdf: (String) -> Unit,
     onBack: () -> Unit
 ) {
+    val verifiedPurchases = remember(purchases) { purchases.filter { it.isVerifiedPurchase } }
+
     Scaffold(
         topBar = {
             EduTopAppBar(
                 title = "My Purchases",
-                subtitle = "${purchases.size} Individual PDF License(s)",
+                subtitle = "${verifiedPurchases.size} Verified PDF Purchase(s)",
                 onBack = onBack
             )
         }
@@ -221,34 +224,117 @@ fun MyPurchasesScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (purchases.isEmpty()) {
+            if (verifiedPurchases.isEmpty()) {
                 item {
                     EmptyAcademicState(
                         icon = Icons.Default.ShoppingBag,
                         title = "No Purchases Yet",
-                        description = "Every individual subject PDF you purchase will be permanently recorded here."
+                        description = "Only individual BA or B.Sc. study PDFs you have successfully purchased and verified will appear here."
                     )
                 }
             } else {
-                items(purchases, key = { it.id.ifBlank { it.materialId } }) { p ->
+                items(verifiedPurchases, key = { it.id.ifBlank { it.effectivePdfId } }) { p ->
+                    val paidAmount = p.effectiveAmount
+                    val refId = p.gatewayPaymentId.ifBlank { p.transactionId }
+                    val displayStatus = p.paymentStatus.ifBlank { "SUCCESS" }
+                    val purchaseDate = p.verifiedAt ?: p.purchasedAt ?: p.createdAt
+
                     Card(
-                        onClick = { onReadPdf(p.materialId) },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("purchase_card_${p.effectivePdfId}"),
+                        shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.45f))
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Default.Description, contentDescription = null, tint = GoldDark)
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(p.materialTitle, style = MaterialTheme.typography.titleSmall)
-                                Text("TXN: ${p.transactionId}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("Paid ₹${p.amountInr} • ${formatTimestamp(p.purchasedAt)}", style = MaterialTheme.typography.bodySmall, color = SuccessGreen)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TransactionStatusPill(displayStatus)
+                                Text(
+                                    text = "₹$paidAmount ${p.currency.ifBlank { "INR" }}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = NavyDeep,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
-                            Icon(Icons.Default.ChevronRight, contentDescription = null)
+
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(Icons.Default.Description, contentDescription = null, tint = GoldDark, modifier = Modifier.size(22.dp))
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        text = p.materialTitle.ifBlank { "Study Material PDF" },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = NavyDeep,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    val academicLine = listOf(p.programmeName, p.subjectName)
+                                        .filter { it.isNotBlank() }
+                                        .joinToString(" • ")
+                                    if (academicLine.isNotBlank()) {
+                                        Text(
+                                            text = academicLine,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "Purchase Date: ${formatTimestamp(purchaseDate)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = NavyDeep
+                                    )
+                                    Text(
+                                        text = "Transaction Ref: ${refId.ifBlank { p.id }}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = GoldDark
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(Icons.Default.Security, contentDescription = null, tint = RoyalBluePrimary, modifier = Modifier.size(14.dp))
+                                        Text(
+                                            text = "Protected In-App Access Only (External download restricted)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = RoyalBluePrimary
+                                        )
+                                    }
+                                }
+                            }
+
+                            Button(
+                                onClick = { onReadPdf(p.effectivePdfId) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("purchase_view_pdf_${p.effectivePdfId}"),
+                                colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
+                            ) {
+                                Icon(Icons.Default.MenuBook, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("View PDF")
+                            }
                         }
                     }
                 }

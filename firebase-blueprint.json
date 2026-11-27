@@ -5,34 +5,22 @@
       "description": "Registered EDUSANGAM user profile with single-device binding and session control.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Firebase Auth UID" },
-        "email": { "type": "string", "description": "Verified Google email address" },
-        "fullName": { "type": "string", "description": "Student or Admin display name" },
-        "phone": { "type": "string", "description": "Optional phone number" },
-        "programmePref": { "type": "string", "description": "Preferred programme (e.g. BA or B.Sc.)" },
-        "role": { "type": "string", "enum": ["student", "super_admin"], "description": "User role" },
-        "accountStatus": { "type": "string", "enum": ["active", "suspended"], "description": "Account status" },
-        "registeredDeviceId": { "type": "string", "description": "Hardware-derived SHA-256 device ID bound on first login; empty when reset by Super Admin" },
-        "registeredDeviceName": { "type": "string", "description": "Human-readable bound device model" },
-        "activeSessionId": { "type": "string", "description": "Current single-session UUID token" },
-        "deviceResetCount": { "type": "integer", "description": "Count of admin-authorized device resets" },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
-        "lastLoginAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "fullName": { "type": "string" },
+        "phone": { "type": "string" },
+        "programmePref": { "type": "string" },
+        "role": { "type": "string", "enum": ["student", "super_admin"] },
+        "accountStatus": { "type": "string", "enum": ["active", "suspended"] },
+        "registeredDeviceId": { "type": "string" },
+        "registeredDeviceName": { "type": "string" },
+        "activeSessionId": { "type": "string" },
+        "deviceResetCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "lastLoginAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "userId",
-        "email",
-        "fullName",
-        "role",
-        "accountStatus",
-        "registeredDeviceId",
-        "registeredDeviceName",
-        "activeSessionId",
-        "deviceResetCount",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["userId", "email", "fullName", "role", "accountStatus", "registeredDeviceId", "registeredDeviceName", "activeSessionId", "deviceResetCount", "createdAt", "updatedAt"]
     },
     "AdminRecord": {
       "title": "AdminRecord",
@@ -46,93 +34,9 @@
       },
       "required": ["email", "displayName", "grantedBy", "createdAt"]
     },
-    "University": {
-      "title": "University",
-      "description": "University entity managed by Super Admin.",
-      "type": "object",
-      "properties": {
-        "name": { "type": "string" },
-        "location": { "type": "string" },
-        "description": { "type": "string" },
-        "active": { "type": "boolean" },
-        "comingSoon": { "type": "boolean" },
-        "visible": { "type": "boolean" },
-        "sortOrder": { "type": "integer" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["name", "location", "active", "comingSoon", "visible", "sortOrder", "createdAt", "updatedAt"]
-    },
-    "Programme": {
-      "title": "Programme",
-      "description": "Academic degree programme under a University (e.g. BA, B.Sc.).",
-      "type": "object",
-      "properties": {
-        "universityId": { "type": "string" },
-        "name": { "type": "string" },
-        "shortCode": { "type": "string" },
-        "description": { "type": "string" },
-        "active": { "type": "boolean" },
-        "comingSoon": { "type": "boolean" },
-        "visible": { "type": "boolean" },
-        "sortOrder": { "type": "integer" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["universityId", "name", "shortCode", "active", "comingSoon", "visible", "sortOrder", "createdAt", "updatedAt"]
-    },
-    "AcademicYear": {
-      "title": "AcademicYear",
-      "description": "Academic year under a Programme.",
-      "type": "object",
-      "properties": {
-        "universityId": { "type": "string" },
-        "programmeId": { "type": "string" },
-        "name": { "type": "string" },
-        "yearNumber": { "type": "integer" },
-        "visible": { "type": "boolean" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["universityId", "programmeId", "name", "yearNumber", "visible", "createdAt", "updatedAt"]
-    },
-    "Semester": {
-      "title": "Semester",
-      "description": "Semester under an Academic Year.",
-      "type": "object",
-      "properties": {
-        "universityId": { "type": "string" },
-        "programmeId": { "type": "string" },
-        "academicYearId": { "type": "string" },
-        "name": { "type": "string" },
-        "semesterNumber": { "type": "integer" },
-        "visible": { "type": "boolean" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["universityId", "programmeId", "academicYearId", "name", "semesterNumber", "visible", "createdAt", "updatedAt"]
-    },
-    "Subject": {
-      "title": "Subject",
-      "description": "Subject created by Super Admin under a Semester.",
-      "type": "object",
-      "properties": {
-        "universityId": { "type": "string" },
-        "programmeId": { "type": "string" },
-        "academicYearId": { "type": "string" },
-        "semesterId": { "type": "string" },
-        "name": { "type": "string" },
-        "subjectCode": { "type": "string" },
-        "description": { "type": "string" },
-        "visible": { "type": "boolean" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["universityId", "programmeId", "academicYearId", "semesterId", "name", "visible", "createdAt", "updatedAt"]
-    },
     "StudyMaterial": {
       "title": "StudyMaterial",
-      "description": "Individual paid PDF product metadata under a Subject with independent INR pricing.",
+      "description": "Individual paid PDF or free PYQ product metadata with unique productId and storage reference.",
       "type": "object",
       "properties": {
         "universityId": { "type": "string" },
@@ -140,9 +44,15 @@
         "academicYearId": { "type": "string" },
         "semesterId": { "type": "string" },
         "subjectId": { "type": "string" },
+        "productId": { "type": "string" },
+        "category": { "type": "string" },
+        "storagePath": { "type": "string" },
         "title": { "type": "string" },
         "description": { "type": "string" },
         "priceInr": { "type": "integer" },
+        "materialType": { "type": "string", "enum": ["NOTES", "PYQ"] },
+        "isFree": { "type": "boolean" },
+        "examYear": { "type": "string" },
         "pageCount": { "type": "integer" },
         "fileSizeBytes": { "type": "integer" },
         "chunkCount": { "type": "integer" },
@@ -152,70 +62,43 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "universityId",
-        "programmeId",
-        "academicYearId",
-        "semesterId",
-        "subjectId",
-        "title",
-        "priceInr",
-        "pageCount",
-        "fileSizeBytes",
-        "chunkCount",
-        "sha256Checksum",
-        "published",
-        "uploadedBy",
-        "createdAt",
-        "updatedAt"
-      ]
-    },
-    "PdfChunk": {
-      "title": "PdfChunk",
-      "description": "Private chunked Base64 PDF payload readable only by verified purchaser or Super Admin.",
-      "type": "object",
-      "properties": {
-        "materialId": { "type": "string" },
-        "chunkIndex": { "type": "integer" },
-        "payloadBase64": { "type": "string" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["materialId", "chunkIndex", "payloadBase64", "updatedAt"]
+      "required": ["universityId", "programmeId", "academicYearId", "semesterId", "subjectId", "title", "priceInr", "pageCount", "fileSizeBytes", "chunkCount", "sha256Checksum", "published", "uploadedBy", "createdAt", "updatedAt"]
     },
     "UserPurchase": {
       "title": "UserPurchase",
-      "description": "Verified individual PDF entitlement under /users/{userId}/purchases/{materialId}.",
+      "description": "Backend-verified individual PDF entitlement under /users/{userId}/purchases/{materialId}.",
       "type": "object",
       "properties": {
+        "purchaseId": { "type": "string" },
         "userId": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "productId": { "type": "string" },
         "materialId": { "type": "string" },
+        "pdfId": { "type": "string" },
         "materialTitle": { "type": "string" },
         "subjectName": { "type": "string" },
         "programmeName": { "type": "string" },
         "transactionId": { "type": "string" },
+        "gatewayPaymentId": { "type": "string" },
         "amountInr": { "type": "integer" },
-        "status": { "type": "string", "enum": ["VERIFIED", "REVOKED"] },
+        "amount": { "type": "integer" },
+        "currency": { "type": "string" },
+        "paymentStatus": { "type": "string", "enum": ["SUCCESS", "REVOKED"] },
         "verifiedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "verifiedAt": { "type": "string", "format": "date-time" },
         "purchasedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "userId",
-        "materialId",
-        "materialTitle",
-        "transactionId",
-        "amountInr",
-        "status",
-        "verifiedBy",
-        "purchasedAt"
-      ]
+      "required": ["userId", "materialId", "materialTitle", "transactionId", "amountInr", "paymentStatus", "verifiedBy", "purchasedAt"]
     },
     "PaymentTransaction": {
       "title": "PaymentTransaction",
-      "description": "Payment transaction record with unique transaction ID and backend verification status.",
+      "description": "Payment order & transaction record supporting Razorpay automated UPI QR and Admin-verified ledger.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "userEmail": { "type": "string" },
+        "productId": { "type": "string" },
         "materialId": { "type": "string" },
         "materialTitle": { "type": "string" },
         "subjectName": { "type": "string" },
@@ -224,157 +107,126 @@
         "currency": { "type": "string" },
         "gatewayProvider": { "type": "string" },
         "gatewayReference": { "type": "string" },
-        "status": {
-          "type": "string",
-          "enum": ["PENDING", "VERIFICATION_SUBMITTED", "VERIFIED", "FAILED", "CANCELLED"]
-        },
+        "paymentReference": { "type": "string" },
+        "razorpayOrderId": { "type": "string" },
+        "razorpayPaymentId": { "type": "string" },
+        "razorpayQrCodeId": { "type": "string" },
+        "qrCodeUrl": { "type": "string" },
+        "upiIntentUrl": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "VERIFICATION_SUBMITTED", "VERIFIED", "SUCCESS", "FAILED", "EXPIRED", "CANCELLED"] },
         "failureReason": { "type": "string" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "verifiedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "userId",
-        "userEmail",
-        "materialId",
-        "materialTitle",
-        "amountInr",
-        "currency",
-        "gatewayProvider",
-        "status",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["userId", "userEmail", "materialId", "materialTitle", "amountInr", "currency", "gatewayProvider", "status", "createdAt", "updatedAt"]
     },
-    "PaymentGatewayConfig": {
-      "title": "PaymentGatewayConfig",
-      "description": "Public non-secret UPI & QR Scanner payment configuration controlled solely by Super Admin.",
+    "SupportChatThread": {
+      "title": "SupportChatThread",
+      "description": "1-to-1 real-time student-to-admin support chat thread keyed by student UID.",
       "type": "object",
       "properties": {
-        "providerName": { "type": "string" },
-        "merchantName": { "type": "string" },
-        "publicKeyId": { "type": "string" },
-        "orderCreationUrl": { "type": "string" },
-        "verificationApiUrl": { "type": "string" },
-        "upiMerchantHandle": { "type": "string" },
-        "qrImageBase64": { "type": "string" },
-        "paymentInstructions": { "type": "string" },
-        "currency": { "type": "string" },
-        "enabled": { "type": "boolean" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["providerName", "merchantName", "currency", "enabled", "updatedAt"]
-    },
-    "DeviceResetRequest": {
-      "title": "DeviceResetRequest",
-      "description": "User-submitted request for Super Admin to authorize a single-device binding reset.",
-      "type": "object",
-      "properties": {
-        "userId": { "type": "string" },
-        "userEmail": { "type": "string" },
-        "currentDeviceId": { "type": "string" },
-        "requestedDeviceId": { "type": "string" },
-        "requestedDeviceName": { "type": "string" },
-        "reason": { "type": "string" },
-        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
-        "reviewedBy": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "studentName": { "type": "string" },
+        "studentEmail": { "type": "string" },
+        "lastMessage": { "type": "string" },
+        "lastMessageSenderRole": { "type": "string", "enum": ["student", "admin"] },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "unreadByAdmin": { "type": "integer" },
+        "unreadByStudent": { "type": "integer" },
+        "status": { "type": "string", "enum": ["OPEN", "RESOLVED"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "userId",
-        "userEmail",
-        "requestedDeviceId",
-        "requestedDeviceName",
-        "reason",
-        "status",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["studentUid", "studentName", "studentEmail", "lastMessage", "lastMessageSenderRole", "unreadByAdmin", "unreadByStudent", "status", "createdAt", "updatedAt"]
     },
-    "SecurityLog": {
-      "title": "SecurityLog",
-      "description": "Immutable login, device binding, device reset, and admin audit log entry.",
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Individual message inside /support_chats/{studentUid}/messages/{messageId}.",
       "type": "object",
       "properties": {
+        "conversationId": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderRole": { "type": "string", "enum": ["student", "admin"] },
+        "text": { "type": "string" },
+        "status": { "type": "string", "enum": ["SENT", "DELIVERED", "READ"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "readAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "studentUid", "senderUid", "senderName", "senderRole", "text", "status", "createdAt"]
+    },
+    "BroadcastNotification": {
+      "title": "BroadcastNotification",
+      "description": "Admin-only master notification broadcast history record.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "audienceType": { "type": "string", "enum": ["ALL", "INDIVIDUAL", "GROUP"] },
+        "targetUids": { "type": "array", "items": { "type": "string" } },
+        "targetGroup": { "type": "string" },
+        "destinationType": { "type": "string", "enum": ["NONE", "PDF", "COURSE", "ANNOUNCEMENT", "PAGE"] },
+        "destinationId": { "type": "string" },
+        "destinationLabel": { "type": "string" },
+        "sentBy": { "type": "string" },
+        "sentByEmail": { "type": "string" },
+        "recipientCount": { "type": "integer" },
+        "pushSentCount": { "type": "integer" },
+        "pushFailedCount": { "type": "integer" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "audienceType", "sentBy", "recipientCount", "archived", "createdAt", "updatedAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Per-student in-app notification inbox record.",
+      "type": "object",
+      "properties": {
+        "notificationId": { "type": "string" },
         "userId": { "type": "string" },
-        "userEmail": { "type": "string" },
-        "eventType": {
-          "type": "string",
-          "enum": [
-            "DEVICE_BOUND",
-            "LOGIN_VERIFIED",
-            "DEVICE_MISMATCH_DENIED",
-            "DEVICE_RESET_REQUESTED",
-            "DEVICE_RESET_AUTHORIZED",
-            "PAYMENT_VERIFIED",
-            "PDF_UPLOADED",
-            "ADMIN_ROLE_CHANGED"
-          ]
-        },
-        "deviceId": { "type": "string" },
-        "deviceName": { "type": "string" },
-        "details": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "audienceType": { "type": "string" },
+        "destinationType": { "type": "string" },
+        "destinationId": { "type": "string" },
+        "destinationLabel": { "type": "string" },
+        "read": { "type": "boolean" },
+        "readAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "userEmail", "eventType", "deviceId", "deviceName", "details", "createdAt"]
+      "required": ["notificationId", "userId", "title", "message", "read", "createdAt"]
+    },
+    "FcmToken": {
+      "title": "FcmToken",
+      "description": "Registered FCM device token under /users/{userId}/fcm_tokens/{tokenId}.",
+      "type": "object",
+      "properties": {
+        "token": { "type": "string" },
+        "deviceId": { "type": "string" },
+        "deviceName": { "type": "string" },
+        "platform": { "type": "string", "enum": ["android", "web", "ios"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["token", "deviceId", "platform", "updatedAt"]
     }
   },
   "firestore": {
-    "/users/{userId}": {
-      "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Individual user profile and hardware device binding record."
-    },
-    "/users/{userId}/purchases/{materialId}": {
-      "schema": { "$ref": "#/entities/UserPurchase" },
-      "description": "Individually verified PDF purchase entitlements keyed by study material ID."
-    },
-    "/admins/{adminUid}": {
-      "schema": { "$ref": "#/entities/AdminRecord" },
-      "description": "Authorized Super Admin UID registry."
-    },
-    "/universities/{universityId}": {
-      "schema": { "$ref": "#/entities/University" },
-      "description": "Universities catalog."
-    },
-    "/programmes/{programmeId}": {
-      "schema": { "$ref": "#/entities/Programme" },
-      "description": "Degree programmes under universities."
-    },
-    "/academic_years/{yearId}": {
-      "schema": { "$ref": "#/entities/AcademicYear" },
-      "description": "Academic years under programmes."
-    },
-    "/semesters/{semesterId}": {
-      "schema": { "$ref": "#/entities/Semester" },
-      "description": "Semesters under academic years."
-    },
-    "/subjects/{subjectId}": {
-      "schema": { "$ref": "#/entities/Subject" },
-      "description": "Subjects under semesters managed by Super Admin."
-    },
-    "/study_materials/{materialId}": {
-      "schema": { "$ref": "#/entities/StudyMaterial" },
-      "description": "Individual paid PDF metadata with independent pricing."
-    },
-    "/pdf_vault/{materialId}/chunks/{chunkId}": {
-      "schema": { "$ref": "#/entities/PdfChunk" },
-      "description": "Private chunked PDF binary vault gated by verified individual purchase."
-    },
-    "/transactions/{transactionId}": {
-      "schema": { "$ref": "#/entities/PaymentTransaction" },
-      "description": "Payment orders and verified transaction ledger."
-    },
-    "/app_config/{configId}": {
-      "schema": { "$ref": "#/entities/PaymentGatewayConfig" },
-      "description": "Public merchant gateway configuration managed by Super Admin."
-    },
-    "/device_reset_requests/{requestId}": {
-      "schema": { "$ref": "#/entities/DeviceResetRequest" },
-      "description": "Single-device reset authorization requests."
-    },
-    "/security_logs/{logId}": {
-      "schema": { "$ref": "#/entities/SecurityLog" },
-      "description": "Immutable security and audit log trail."
-    }
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "User profiles & single-device binding" },
+    "/users/{userId}/purchases/{materialId}": { "schema": { "$ref": "#/entities/UserPurchase" }, "description": "Verified individual PDF purchases" },
+    "/users/{userId}/fcm_tokens/{tokenId}": { "schema": { "$ref": "#/entities/FcmToken" }, "description": "Active FCM device tokens" },
+    "/users/{userId}/notifications/{notificationId}": { "schema": { "$ref": "#/entities/UserNotification" }, "description": "Per-student notification inbox" },
+    "/notifications/{notificationId}": { "schema": { "$ref": "#/entities/BroadcastNotification" }, "description": "Admin broadcast history" },
+    "/support_chats/{studentUid}": { "schema": { "$ref": "#/entities/SupportChatThread" }, "description": "Live support chat threads" },
+    "/support_chats/{studentUid}/messages/{messageId}": { "schema": { "$ref": "#/entities/ChatMessage" }, "description": "Real-time chat messages" },
+    "/admins/{adminUid}": { "schema": { "$ref": "#/entities/AdminRecord" }, "description": "Authorized Super Admin registry" },
+    "/study_materials/{materialId}": { "schema": { "$ref": "#/entities/StudyMaterial" }, "description": "Individual paid PDFs & free PYQs" },
+    "/transactions/{transactionId}": { "schema": { "$ref": "#/entities/PaymentTransaction" }, "description": "Payment orders & verified transaction ledger" },
+    "/webhook_events/{eventId}": { "description": "Backend-only Razorpay webhook idempotency ledger" },
+    "/app_config/{configId}": { "description": "Payment gateway, support contacts, and admin online presence" }
   }
 }

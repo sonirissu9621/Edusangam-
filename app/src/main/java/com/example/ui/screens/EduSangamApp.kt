@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -13,7 +17,11 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -51,9 +59,11 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.R
 import com.example.data.AuthManager
+import com.example.data.CommunicationRepository
 import com.example.data.DeviceIdentity
 import com.example.data.DeviceSecurityManager
 import com.example.data.EduSangamRepository
+import com.example.data.NotificationChannelHelper
 import com.example.data.authStateFlow
 import com.example.model.AccessLevel
 import com.example.model.EduSangamConstants
@@ -73,6 +83,7 @@ import com.example.ui.theme.SkyBlueLight
 import com.example.ui.theme.SlateTextSecondary
 import com.example.viewmodel.AdminViewModel
 import com.example.viewmodel.CatalogViewModel
+import com.example.viewmodel.CommunicationViewModel
 import com.example.viewmodel.SessionStatus
 import com.example.viewmodel.SessionViewModel
 import com.google.firebase.Firebase
@@ -97,8 +108,17 @@ private enum class UnauthView {
     GUEST_APP
 }
 
+data class PendingNotificationDestination(
+    val destinationType: String,
+    val destinationId: String
+)
+
 @Composable
-fun EduSangamApp(auth: FirebaseAuth? = null) {
+fun EduSangamApp(
+    auth: FirebaseAuth? = null,
+    pendingNotificationDestination: PendingNotificationDestination? = null,
+    onConsumeNotificationDestination: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val deviceIdentity = remember(context) { DeviceSecurityManager.resolveDeviceIdentity(context) }
@@ -184,6 +204,8 @@ fun EduSangamApp(auth: FirebaseAuth? = null) {
                 userEmail = user.email,
                 emailVerified = user.isEmailVerified,
                 deviceIdentity = deviceIdentity,
+                pendingNotificationDestination = pendingNotificationDestination,
+                onConsumeNotificationDestination = onConsumeNotificationDestination,
                 onSignedOut = { unauthView = UnauthView.LOGIN }
             )
         }
@@ -370,6 +392,8 @@ private fun AuthenticatedEduSangamShell(
     userEmail: String?,
     emailVerified: Boolean,
     deviceIdentity: DeviceIdentity,
+    pendingNotificationDestination: PendingNotificationDestination?,
+    onConsumeNotificationDestination: () -> Unit,
     onSignedOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -474,6 +498,8 @@ private fun AuthenticatedEduSangamShell(
                 accessLevel = status.accessLevel,
                 deviceIdentity = deviceIdentity,
                 sessionViewModel = sessionViewModel,
+                pendingNotificationDestination = pendingNotificationDestination,
+                onConsumeNotificationDestination = onConsumeNotificationDestination,
                 onSignOut = performSignOut
             )
         }
@@ -487,8 +513,11 @@ private fun VerifiedMainAppNavigation(
     accessLevel: AccessLevel,
     deviceIdentity: DeviceIdentity,
     sessionViewModel: SessionViewModel,
+    pendingNotificationDestination: PendingNotificationDestination?,
+    onConsumeNotificationDestination: () -> Unit,
     onSignOut: () -> Unit
 ) {
+    val context = LocalContext.current
     val isSuperAdmin = accessLevel == AccessLevel.SUPER_ADMIN
 
     val catalogViewModel: CatalogViewModel = viewModel(
@@ -497,7 +526,18 @@ private fun VerifiedMainAppNavigation(
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
                 val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
-                CatalogViewModel(EduSangamRepository(db), userId, isSuperAdmin)
+                CatalogViewModel(EduSangamRepository(db), userId, isSuperAdmin, CommunicationRepository(db))
+            }
+        }
+    )
+
+    val commViewModel: CommunicationViewModel = viewModel(
+        key = "comm_${userId}_$isSuperAdmin",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                CommunicationViewModel(CommunicationRepository(db), userId, isSuperAdmin)
             }
         }
     )
@@ -515,6 +555,23 @@ private fun VerifiedMainAppNavigation(
         )
     } else null
 
+    // Android 13+ runtime notification permission + FCM token sync (in-app notifications still work if denied!)
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    LaunchedEffect(userId) {
+        NotificationChannelHelper.ensureChannel(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !NotificationChannelHelper.hasNotificationPermission(context)
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        runCatching {
+            NotificationChannelHelper.syncCurrentFcmToken(context, userId, deviceIdentity)
+        }
+    }
+
     val universitiesState by catalogViewModel.universities.collectAsStateWithLifecycle()
     val programmesState by catalogViewModel.programmes.collectAsStateWithLifecycle()
     val yearsState by catalogViewModel.academicYears.collectAsStateWithLifecycle()
@@ -528,6 +585,14 @@ private fun VerifiedMainAppNavigation(
     val checkoutState by catalogViewModel.checkoutState.collectAsStateWithLifecycle()
     val readerState by catalogViewModel.readerState.collectAsStateWithLifecycle()
     val sessionUi by sessionViewModel.uiState.collectAsStateWithLifecycle()
+
+    val unreadNotificationCount by commViewModel.unreadNotificationCount.collectAsStateWithLifecycle()
+    val unreadChatForStudent by commViewModel.unreadChatForStudent.collectAsStateWithLifecycle()
+    val adminPresence by commViewModel.adminPresence.collectAsStateWithLifecycle()
+    val myNotificationsState by commViewModel.myNotifications.collectAsStateWithLifecycle()
+    val ownChatMessagesState by commViewModel.ownChatMessages.collectAsStateWithLifecycle()
+    val commFeedback by commViewModel.feedback.collectAsStateWithLifecycle()
+
     var showInlineSupportEdit by remember { mutableStateOf(false) }
 
     if (showInlineSupportEdit && adminViewModel != null) {
@@ -556,11 +621,43 @@ private fun VerifiedMainAppNavigation(
     val materials = (materialsState as? UiState.Success)?.data.orEmpty()
     val purchases = (purchasesState as? UiState.Success)?.data.orEmpty()
     val transactions = (transactionsState as? UiState.Success)?.data.orEmpty()
-    val ownedMaterialIds = remember(purchases) { purchases.map { it.materialId }.toSet() }
+    val ownedMaterialIds = remember(purchases) { purchases.map { it.effectivePdfId }.toSet() }
 
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+
+    // Handle push notification tap deep-linking once authenticated session is active
+    LaunchedEffect(pendingNotificationDestination, isSuperAdmin) {
+        val dest = pendingNotificationDestination ?: return@LaunchedEffect
+        val type = dest.destinationType.uppercase()
+        val id = dest.destinationId
+        when (type) {
+            "PDF" -> if (id.isNotBlank()) navController.navigate(Routes.pdfDetails(id))
+            "COURSE" -> when (id.uppercase()) {
+                "BA" -> navController.navigate(Routes.PROGRAMME_BA)
+                "BSC" -> navController.navigate(Routes.PROGRAMME_BSC)
+                "PYQ" -> navController.navigate(Routes.FREE_PYQS)
+                else -> navController.navigate(Routes.UNIVERSITY_UOA)
+            }
+            "PAGE" -> when {
+                id.startsWith("admin_chat:", ignoreCase = true) && isSuperAdmin -> {
+                    val studentUid = id.substringAfter(":").trim()
+                    if (studentUid.isNotBlank()) {
+                        commViewModel.selectAdminChatStudent(studentUid)
+                        navController.navigate(Routes.adminChatThread(studentUid))
+                    }
+                }
+                id.equals("MY_PURCHASES", ignoreCase = true) -> navController.navigate(Routes.MY_PURCHASES)
+                id.equals("LIVE_CHAT", ignoreCase = true) -> navController.navigate(Routes.LIVE_CHAT)
+                id.equals("HOME", ignoreCase = true) -> navController.popBackStack(Routes.HOME, false)
+                else -> navController.navigate(Routes.NOTIFICATIONS)
+            }
+            "ANNOUNCEMENT" -> navController.navigate(Routes.NOTIFICATIONS)
+            else -> Unit
+        }
+        onConsumeNotificationDestination()
+    }
 
     val destinations = remember(isSuperAdmin) {
         buildList {
@@ -574,7 +671,17 @@ private fun VerifiedMainAppNavigation(
         }
     }
 
-    val showChromeNav = currentRoute != null && !currentRoute.startsWith("pdf_reader/")
+    val showChromeNav = currentRoute != null &&
+        !currentRoute.startsWith("pdf_reader/") &&
+        currentRoute != Routes.LIVE_CHAT &&
+        !currentRoute.startsWith("admin_chat_thread/")
+
+    // Floating Live Chat Support button visible across Student screens
+    val showStudentChatFab = currentRoute != null &&
+        !currentRoute.startsWith("pdf_reader/") &&
+        !currentRoute.startsWith("super_admin") &&
+        !currentRoute.startsWith("admin_") &&
+        currentRoute != Routes.LIVE_CHAT
 
     val openYearOrSingleTerm: (String, String) -> Unit = { progId, yearId ->
         val visibleTerms = semesters.filter { it.academicYearId == yearId && it.visible }
@@ -588,6 +695,31 @@ private fun VerifiedMainAppNavigation(
     AdaptiveShellScaffold(
         destinations = if (showChromeNav) destinations else emptyList(),
         currentRoute = currentRoute,
+        floatingActionButton = {
+            if (showStudentChatFab) {
+                FloatingActionButton(
+                    onClick = { navController.navigate(Routes.LIVE_CHAT) },
+                    containerColor = RoyalBluePrimary,
+                    contentColor = PureWhite,
+                    modifier = Modifier.testTag("student_live_chat_fab")
+                ) {
+                    BadgedBox(
+                        badge = {
+                            if (unreadChatForStudent > 0) {
+                                Badge {
+                                    Text(if (unreadChatForStudent > 99) "99+" else "$unreadChatForStudent")
+                                }
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SupportAgent,
+                            contentDescription = "Open Live Chat Support"
+                        )
+                    }
+                }
+            }
+        },
         onNavigateTab = { route ->
             if (route == Routes.HOME) {
                 val popped = navController.popBackStack(Routes.HOME, inclusive = false)
@@ -622,6 +754,9 @@ private fun VerifiedMainAppNavigation(
                     purchases = purchases,
                     materialsCount = materials.size,
                     pyqCount = materials.count { it.isPyq || it.isFreeAccess },
+                    unreadNotificationCount = unreadNotificationCount,
+                    onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
+                    onOpenMyPurchases = { navController.navigate(Routes.MY_PURCHASES) },
                     onOpenUniversityOfAllahabad = { navController.navigate(Routes.UNIVERSITY_UOA) },
                     onOpenBaProgramme = { navController.navigate(Routes.PROGRAMME_BA) },
                     onOpenBscProgramme = { navController.navigate(Routes.PROGRAMME_BSC) },
@@ -801,6 +936,7 @@ private fun VerifiedMainAppNavigation(
                 val mat = materials.firstOrNull { it.id == matId }
                 val subName = subjects.firstOrNull { it.id == mat?.subjectId }?.name.orEmpty()
                 val progName = programmes.firstOrNull { it.id == mat?.programmeId }?.name ?: "University of Allahabad"
+                val liveActiveTxn = transactions.firstOrNull { it.id == checkoutState.activeTransactionId }
                 CheckoutScreen(
                     material = mat,
                     subjectName = subName,
@@ -808,9 +944,18 @@ private fun VerifiedMainAppNavigation(
                     alreadyOwned = ownedMaterialIds.contains(matId),
                     gatewayConfig = gatewayConfig,
                     checkoutState = checkoutState,
+                    activeTransaction = liveActiveTxn,
                     onCreateOrder = {
                         if (mat != null) {
-                            catalogViewModel.initiatePdfCheckout(mat, subName, progName) { txnId ->
+                            catalogViewModel.initiatePdfCheckout(mat, subName, progName, forceNewOrder = false) { txnId ->
+                                navController.navigate(Routes.paymentStatus(txnId))
+                            }
+                        }
+                    },
+                    onRetryOrder = {
+                        if (mat != null) {
+                            catalogViewModel.resetCheckoutState()
+                            catalogViewModel.initiatePdfCheckout(mat, subName, progName, forceNewOrder = true) { txnId ->
                                 navController.navigate(Routes.paymentStatus(txnId))
                             }
                         }
@@ -820,6 +965,7 @@ private fun VerifiedMainAppNavigation(
                             navController.navigate(Routes.paymentStatus(id))
                         }
                     },
+                    onOpenPdfReader = { id -> navController.navigate(Routes.pdfReader(id)) },
                     onOpenLibrary = { navController.navigate(Routes.MY_LIBRARY) },
                     onBack = { navController.popBackStack() }
                 )
@@ -844,6 +990,10 @@ private fun VerifiedMainAppNavigation(
                             gatewayReference = ref,
                             onNavigateToStatus = {}
                         )
+                    },
+                    onRetryPayment = { matId ->
+                        catalogViewModel.resetCheckoutState()
+                        navController.navigate(Routes.checkout(matId))
                     },
                     onOpenPdfReader = { matId -> navController.navigate(Routes.pdfReader(matId)) },
                     onOpenMyLibrary = { navController.navigate(Routes.MY_LIBRARY) },
@@ -972,6 +1122,8 @@ private fun VerifiedMainAppNavigation(
                     val resetsState by adminViewModel.deviceResetRequests.collectAsStateWithLifecycle()
                     val logsState by adminViewModel.securityLogs.collectAsStateWithLifecycle()
                     val adminsState by adminViewModel.adminRecords.collectAsStateWithLifecycle()
+                    val chatThreadsState by commViewModel.allChatThreadsForAdmin.collectAsStateWithLifecycle()
+                    val unreadAdminChats by commViewModel.totalUnreadAdminChats.collectAsStateWithLifecycle()
 
                     SuperAdminDashboardScreen(
                         isSuperAdmin = true,
@@ -990,6 +1142,16 @@ private fun VerifiedMainAppNavigation(
                         gatewayConfig = gatewayConfig,
                         supportConfig = supportConfig,
                         adminViewModel = adminViewModel,
+                        chatThreadsState = chatThreadsState,
+                        adminPresence = adminPresence,
+                        unreadChatCount = unreadAdminChats,
+                        onToggleAdminOnline = { online -> commViewModel.setAdminOnline(online) },
+                        onOpenChatThread = { thread ->
+                            val targetUid = thread.studentUid.ifBlank { thread.id }
+                            commViewModel.selectAdminChatStudent(targetUid)
+                            navController.navigate(Routes.adminChatThread(targetUid))
+                        },
+                        onOpenBroadcastNotifications = { navController.navigate(Routes.ADMIN_BROADCAST_NOTIFICATIONS) },
                         onPreviewPdfInReader = { matId -> navController.navigate(Routes.pdfReader(matId)) },
                         onBack = { navController.popBackStack() }
                     )
@@ -1005,6 +1167,129 @@ private fun VerifiedMainAppNavigation(
                     )
                 }
             }
+
+            // 25. Student Live Chat Support
+            composable(Routes.LIVE_CHAT) {
+                StudentLiveChatScreen(
+                    profile = profile,
+                    adminPresence = adminPresence,
+                    messagesState = ownChatMessagesState,
+                    feedback = commFeedback,
+                    onSendMessage = { text -> commViewModel.sendStudentChatMessage(profile, text) },
+                    onMarkRead = { commViewModel.markOwnChatRead() },
+                    onDismissFeedback = { commViewModel.clearFeedback() },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 26. Student Notification Center
+            composable(Routes.NOTIFICATIONS) {
+                StudentNotificationCenterScreen(
+                    notificationsState = myNotificationsState,
+                    unreadCount = unreadNotificationCount,
+                    onMarkRead = { notifId -> commViewModel.markNotificationRead(notifId) },
+                    onMarkAllRead = { list -> commViewModel.markAllNotificationsRead(list) },
+                    onOpenDestination = { destType, destId ->
+                        when (destType.uppercase()) {
+                            "PDF" -> if (destId.isNotBlank()) navController.navigate(Routes.pdfDetails(destId))
+                            "COURSE" -> when (destId.uppercase()) {
+                                "BA" -> navController.navigate(Routes.PROGRAMME_BA)
+                                "BSC" -> navController.navigate(Routes.PROGRAMME_BSC)
+                                "PYQ" -> navController.navigate(Routes.FREE_PYQS)
+                                else -> navController.navigate(Routes.UNIVERSITY_UOA)
+                            }
+                            "PAGE" -> when (destId.uppercase()) {
+                                "MY_PURCHASES" -> navController.navigate(Routes.MY_PURCHASES)
+                                "LIVE_CHAT" -> navController.navigate(Routes.LIVE_CHAT)
+                                "HOME" -> navController.popBackStack(Routes.HOME, false)
+                                else -> navController.navigate(Routes.MY_LIBRARY)
+                            }
+                            else -> Unit
+                        }
+                    },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 27. Admin Broadcast Notifications Manager
+            composable(Routes.ADMIN_BROADCAST_NOTIFICATIONS) {
+                val allUsersForAdmin = if (adminViewModel != null) {
+                    val state by adminViewModel.allUsers.collectAsStateWithLifecycle()
+                    (state as? UiState.Success)?.data.orEmpty()
+                } else emptyList()
+                val historyState by commViewModel.adminBroadcastHistory.collectAsStateWithLifecycle()
+                AdminBroadcastNotificationsScreen(
+                    isSuperAdmin = isSuperAdmin,
+                    allUsers = allUsersForAdmin,
+                    materials = materials,
+                    historyState = historyState,
+                    feedback = commFeedback,
+                    cloudFunctionsBaseUrl = gatewayConfig.cloudFunctionsBaseUrl,
+                    onSendBroadcast = { title, message, audienceType, targetUids, targetGroup, destType, destId, destLabel ->
+                        commViewModel.sendAdminBroadcast(
+                            title = title,
+                            message = message,
+                            audienceType = audienceType,
+                            targetUids = targetUids,
+                            targetGroup = targetGroup,
+                            destinationType = destType,
+                            destinationId = destId,
+                            destinationLabel = destLabel,
+                            allRegisteredUsers = allUsersForAdmin,
+                            cloudFunctionsBaseUrl = gatewayConfig.cloudFunctionsBaseUrl
+                        )
+                    },
+                    onToggleArchive = { id, archived -> commViewModel.toggleArchiveBroadcast(id, archived) },
+                    onDeleteBroadcast = { id -> commViewModel.deleteBroadcast(id) },
+                    onDismissFeedback = { commViewModel.clearFeedback() },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 28. Admin Real-Time Chat Thread
+            composable(
+                route = Routes.ADMIN_CHAT_THREAD,
+                arguments = listOf(navArgument("studentUid") { type = NavType.StringType })
+            ) { entry ->
+                val targetStudentUid = entry.arguments?.getString("studentUid").orEmpty()
+                val allThreadsState by commViewModel.allChatThreadsForAdmin.collectAsStateWithLifecycle()
+                val activeMessagesState by commViewModel.activeAdminChatMessages.collectAsStateWithLifecycle()
+                val allUsersForAdmin = if (adminViewModel != null) {
+                    val state by adminViewModel.allUsers.collectAsStateWithLifecycle()
+                    (state as? UiState.Success)?.data.orEmpty()
+                } else emptyList()
+
+                LaunchedEffect(targetStudentUid) {
+                    commViewModel.selectAdminChatStudent(targetStudentUid)
+                }
+
+                val thread = (allThreadsState as? UiState.Success)?.data?.firstOrNull {
+                    it.studentUid == targetStudentUid || it.id == targetStudentUid
+                }
+                val studentProfile = allUsersForAdmin.firstOrNull {
+                    it.id == targetStudentUid || it.userId == targetStudentUid
+                }
+
+                AdminChatThreadScreen(
+                    studentUid = targetStudentUid,
+                    thread = thread,
+                    studentProfile = studentProfile,
+                    messagesState = activeMessagesState,
+                    feedback = commFeedback,
+                    onSendReply = { sName, sEmail, text ->
+                        commViewModel.sendAdminChatReply(
+                            studentUid = targetStudentUid,
+                            studentName = sName,
+                            studentEmail = sEmail,
+                            adminName = profile.fullName.ifBlank { "EDUSANGAM Admin" },
+                            text = text
+                        )
+                    },
+                    onMarkRead = { commViewModel.selectAdminChatStudent(targetStudentUid) },
+                    onDismissFeedback = { commViewModel.clearFeedback() },
+                    onBack = { navController.popBackStack() }
+                )
+            }
         }
     }
 }
@@ -1013,6 +1298,7 @@ private fun VerifiedMainAppNavigation(
 private fun AdaptiveShellScaffold(
     destinations: List<TopLevelDestination>,
     currentRoute: String?,
+    floatingActionButton: @Composable () -> Unit = {},
     onNavigateTab: (String) -> Unit,
     content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit
 ) {
@@ -1042,7 +1328,8 @@ private fun AdaptiveShellScaffold(
                 Scaffold(
                     modifier = Modifier.weight(1f),
                     containerColor = BlueCanvasWhite,
-                    contentWindowInsets = WindowInsets.safeDrawing
+                    contentWindowInsets = WindowInsets.safeDrawing,
+                    floatingActionButton = floatingActionButton
                 ) { innerPadding ->
                     content(innerPadding)
                 }
@@ -1051,6 +1338,7 @@ private fun AdaptiveShellScaffold(
             Scaffold(
                 containerColor = BlueCanvasWhite,
                 contentWindowInsets = WindowInsets.safeDrawing,
+                floatingActionButton = floatingActionButton,
                 bottomBar = {
                     if (destinations.isNotEmpty()) {
                         Column {

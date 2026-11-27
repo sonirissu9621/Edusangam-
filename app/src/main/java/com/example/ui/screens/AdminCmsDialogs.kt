@@ -822,7 +822,10 @@ fun AdminUpiPaymentConfigDialog(
         upiHandle: String,
         qrImageBase64: String,
         instructions: String,
-        enabled: Boolean
+        enabled: Boolean,
+        razorpayEnabled: Boolean,
+        razorpayKeyId: String,
+        cloudFunctionsBaseUrl: String
     ) -> Unit
 ) {
     val context = LocalContext.current
@@ -839,6 +842,9 @@ fun AdminUpiPaymentConfigDialog(
         )
     }
     var enabled by remember { mutableStateOf(current.enabled) }
+    var razorpayEnabled by remember { mutableStateOf(current.razorpayEnabled) }
+    var razorpayKeyId by remember { mutableStateOf(current.razorpayKeyId) }
+    var cloudFunctionsBaseUrl by remember { mutableStateOf(current.cloudFunctionsBaseUrl) }
     var processingQr by remember { mutableStateOf(false) }
     var qrError by remember { mutableStateOf<String?>(null) }
 
@@ -866,13 +872,14 @@ fun AdminUpiPaymentConfigDialog(
         }
     }
 
-    val canSave = !processingQr && (
-        !enabled || upiHandle.trim().contains("@") || qrBase64.isNotBlank()
-    )
+    val hasValidCloudFunctionsUrl = cloudFunctionsBaseUrl.trim().startsWith("https://")
+    val canSave = !processingQr &&
+        (!enabled || upiHandle.trim().contains("@") || qrBase64.isNotBlank()) &&
+        (!razorpayEnabled || hasValidCloudFunctionsUrl)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("UPI & QR Scanner Setup") },
+        title = { Text("Payment & Razorpay Setup") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -880,7 +887,7 @@ fun AdminUpiPaymentConfigDialog(
             ) {
                 Surface(color = GoldContainerLight, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        "Only UPI & QR Scanner payments are active in EDUSANGAM (no Razorpay, cards, or external gateways). Enter your official UPI ID to auto-generate an exact-amount QR code + one-tap UPI App pay button, and/or upload your own QR scanner photo.",
+                        "Configure automated Razorpay UPI QR (recommended, backend webhook-verified) below, or enter your official UPI ID / QR scanner photo for manual admin-verified UPI payments.",
                         style = MaterialTheme.typography.bodySmall,
                         color = NavyDeep,
                         modifier = Modifier.padding(10.dp)
@@ -970,9 +977,49 @@ fun AdminUpiPaymentConfigDialog(
 
                 SwitchRow("Activate UPI & QR Payments", enabled) { enabled = it }
 
+                Surface(color = SuccessContainer.copy(alpha = 0.55f), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Automated Razorpay UPI + Push Backend (Cloud Functions)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = NavyDeep
+                        )
+                        Text(
+                            text = "Keep Razorpay Key Secret & Webhook Secret ONLY inside Firebase Functions Secrets — never enter secrets here.\n\nRazorpay Dashboard Webhook URL:\n<Cloud Functions Base URL>/razorpayWebhook\nRequired Webhook Events:\n• qr_code.credited (UPI QR instant unlock)\n• payment.captured\n• order.paid\n• payment.failed\n• qr_code.closed",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NavyDeep
+                        )
+                        SwitchRow("Enable Razorpay Automated UPI QR", razorpayEnabled) { razorpayEnabled = it }
+                        OutlinedTextField(
+                            value = razorpayKeyId,
+                            onValueChange = { razorpayKeyId = it },
+                            label = { Text("Razorpay Public Key ID (Optional)") },
+                            placeholder = { Text("e.g., rzp_test_xxxx (Sandbox) or rzp_live_xxxx") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = cloudFunctionsBaseUrl,
+                            onValueChange = { cloudFunctionsBaseUrl = it },
+                            label = { Text("Cloud Functions Base URL") },
+                            placeholder = { Text("https://asia-south1-gen-lang-client-0346979795.cloudfunctions.net") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("admin_cloud_functions_url_input")
+                        )
+                    }
+                }
+
+                if (razorpayEnabled && !hasValidCloudFunctionsUrl) {
+                    Text(
+                        text = "Enter your deployed HTTPS Cloud Functions Base URL (starting with https://) before enabling automated Razorpay UPI QR.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ErrorCrimson
+                    )
+                }
+
                 if (enabled && !upiHandle.trim().contains("@") && qrBase64.isBlank()) {
                     Text(
-                        text = "Enter a valid UPI ID (with @) or upload a QR scanner photo to activate.",
+                        text = "Enter a valid UPI ID (with @) or upload a QR scanner photo to activate manual UPI.",
                         style = MaterialTheme.typography.bodySmall,
                         color = ErrorCrimson
                     )
@@ -981,10 +1028,21 @@ fun AdminUpiPaymentConfigDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(merchant, upiHandle, qrBase64, instructions, enabled) },
+                onClick = {
+                    onSave(
+                        merchant,
+                        upiHandle,
+                        qrBase64,
+                        instructions,
+                        enabled,
+                        razorpayEnabled,
+                        razorpayKeyId,
+                        cloudFunctionsBaseUrl
+                    )
+                },
                 enabled = canSave,
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
-            ) { Text("Save UPI & QR Settings") }
+            ) { Text("Save Payment Settings") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )

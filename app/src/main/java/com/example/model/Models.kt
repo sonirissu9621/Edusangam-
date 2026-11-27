@@ -131,6 +131,9 @@ data class StudyMaterial(
     val academicYearId: String = "",
     val semesterId: String = "",
     val subjectId: String = "",
+    val productId: String = "",
+    val category: String = "NOTES",
+    val storagePath: String = "",
     val title: String = "",
     val description: String = "",
     val priceInr: Long = 0L,
@@ -146,6 +149,7 @@ data class StudyMaterial(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    val effectiveProductId: String get() = productId.ifBlank { id }
     val isPyq: Boolean get() = materialType.equals("PYQ", ignoreCase = true)
     val isFreeAccess: Boolean get() = isFree || priceInr <= 0L
 }
@@ -154,17 +158,30 @@ data class StudyMaterial(
 @IgnoreExtraProperties
 data class UserPurchase(
     @DocumentId val id: String = "",
+    val purchaseId: String = "",
     val userId: String = "",
+    val studentUid: String = "",
+    val productId: String = "",
     val materialId: String = "",
+    val pdfId: String = "",
     val materialTitle: String = "",
     val subjectName: String = "",
     val programmeName: String = "",
     val transactionId: String = "",
+    val gatewayPaymentId: String = "",
     val amountInr: Long = 0L,
-    val status: String = "VERIFIED",
+    val amount: Long = 0L,
+    val currency: String = "INR",
+    val paymentStatus: String = "SUCCESS",
     val verifiedBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val verifiedAt: Timestamp? = null,
     @ServerTimestamp val purchasedAt: Timestamp? = null
-)
+) {
+    val effectivePdfId: String get() = materialId.ifBlank { pdfId.ifBlank { id } }
+    val effectiveAmount: Long get() = if (amountInr > 0L) amountInr else amount
+    val isVerifiedPurchase: Boolean get() = paymentStatus == "SUCCESS"
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -172,6 +189,7 @@ data class PaymentTransaction(
     @DocumentId val id: String = "",
     val userId: String = "",
     val userEmail: String = "",
+    val productId: String = "",
     val materialId: String = "",
     val materialTitle: String = "",
     val subjectName: String = "",
@@ -180,11 +198,23 @@ data class PaymentTransaction(
     val currency: String = "INR",
     val gatewayProvider: String = "UPI & QR Scanner",
     val gatewayReference: String = "",
+    val paymentReference: String = "",
+    val razorpayOrderId: String = "",
+    val razorpayPaymentId: String = "",
+    val razorpayQrCodeId: String = "",
+    val qrCodeUrl: String = "",
+    val upiIntentUrl: String = "",
     val status: String = "PENDING",
     val failureReason: String = "",
+    val expiresAt: Timestamp? = null,
+    @ServerTimestamp val verifiedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val isSuccessful: Boolean get() = status == "VERIFIED" || status == "SUCCESS"
+    val isPendingLike: Boolean get() = status == "PENDING" || status == "VERIFICATION_SUBMITTED"
+    val isFailedLike: Boolean get() = status == "FAILED" || status == "EXPIRED" || status == "CANCELLED"
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -198,6 +228,9 @@ data class PaymentGatewayConfig(
     val upiMerchantHandle: String = "",
     val qrImageBase64: String = "",
     val paymentInstructions: String = "Pay via any UPI app (GPay, PhonePe, Paytm, BHIM) or scan the QR code, then submit your 12-digit UTR number below.",
+    val razorpayEnabled: Boolean = false,
+    val razorpayKeyId: String = "",
+    val cloudFunctionsBaseUrl: String = "",
     val currency: String = "INR",
     val enabled: Boolean = false,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -245,6 +278,87 @@ data class SupportContactConfig(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class AdminPresence(
+    @DocumentId val id: String = "",
+    val online: Boolean = false,
+    val statusText: String = "Offline • Replies soon",
+    val updatedBy: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SupportChatThread(
+    @DocumentId val id: String = "",
+    val studentUid: String = "",
+    val studentName: String = "",
+    val studentEmail: String = "",
+    val lastMessage: String = "",
+    val lastMessageSenderRole: String = "student",
+    @ServerTimestamp val lastMessageAt: Timestamp? = null,
+    val unreadByAdmin: Long = 0L,
+    val unreadByStudent: Long = 0L,
+    val status: String = "OPEN",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ChatMessage(
+    @DocumentId val id: String = "",
+    val conversationId: String = "",
+    val studentUid: String = "",
+    val senderUid: String = "",
+    val senderName: String = "",
+    val senderRole: String = "student",
+    val text: String = "",
+    val status: String = "SENT",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val readAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class BroadcastNotification(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val message: String = "",
+    val audienceType: String = "ALL",
+    val targetUids: List<String> = emptyList(),
+    val targetGroup: String = "",
+    val destinationType: String = "NONE",
+    val destinationId: String = "",
+    val destinationLabel: String = "",
+    val sentBy: String = "",
+    val sentByEmail: String = "",
+    val recipientCount: Long = 0L,
+    val pushSentCount: Long = 0L,
+    val pushFailedCount: Long = 0L,
+    val archived: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class UserNotification(
+    @DocumentId val id: String = "",
+    val notificationId: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val message: String = "",
+    val audienceType: String = "ALL",
+    val destinationType: String = "NONE",
+    val destinationId: String = "",
+    val destinationLabel: String = "",
+    val read: Boolean = false,
+    @ServerTimestamp val readAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
 object EduSangamConstants {
     const val BOOTSTRAPPED_SUPER_ADMIN_EMAIL = "rishabhsoni962@gmail.com"
     const val UOA_UNIVERSITY_ID = "univ_allahabad"
@@ -252,6 +366,7 @@ object EduSangamConstants {
     const val PROG_BSC_ID = "prog_uoa_bsc"
     const val PAYMENT_CONFIG_DOC_ID = "payment_gateway"
     const val SUPPORT_CONFIG_DOC_ID = "support_contact"
+    const val ADMIN_PRESENCE_DOC_ID = "admin_presence"
     const val GENERAL_PYQ_SUBJECT_ID = "general_pyq"
     const val COMING_SOON_TEXT = "Coming Soon – We're working hard to bring this programme to EDUSANGAM."
     const val DEVICE_MISMATCH_TEXT = "This account is already registered on another device. Only one device is allowed per account."

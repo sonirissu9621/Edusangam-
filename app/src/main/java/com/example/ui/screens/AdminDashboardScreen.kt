@@ -28,11 +28,14 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PhonelinkErase
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -43,6 +46,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
@@ -63,6 +67,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.AcademicYear
+import com.example.model.AdminPresence
 import com.example.model.AdminRecord
 import com.example.model.DeviceResetRequest
 import com.example.model.PaymentGatewayConfig
@@ -72,7 +77,9 @@ import com.example.model.SecurityLog
 import com.example.model.Semester
 import com.example.model.StudyMaterial
 import com.example.model.Subject
+import com.example.model.SupportChatThread
 import com.example.model.SupportContactConfig
+import com.example.model.UiState
 import com.example.model.University
 import com.example.model.UserProfile
 import com.example.ui.components.EduTopAppBar
@@ -95,6 +102,7 @@ import com.example.ui.theme.NavyDeep
 import com.example.ui.theme.NavyPrimary
 import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RoyalBlueBannerBrush
+import com.example.ui.theme.RoyalBlueDeep
 import com.example.ui.theme.RoyalBluePrimary
 import com.example.ui.theme.SlateTextSecondary
 import com.example.ui.theme.SuccessContainer
@@ -126,6 +134,12 @@ fun SuperAdminDashboardScreen(
     gatewayConfig: PaymentGatewayConfig,
     supportConfig: SupportContactConfig,
     adminViewModel: AdminViewModel,
+    chatThreadsState: UiState<List<SupportChatThread>> = UiState.Success(emptyList()),
+    adminPresence: AdminPresence = AdminPresence(),
+    unreadChatCount: Int = 0,
+    onToggleAdminOnline: (Boolean) -> Unit = {},
+    onOpenChatThread: (SupportChatThread) -> Unit = {},
+    onOpenBroadcastNotifications: () -> Unit = {},
     onPreviewPdfInReader: (String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -143,7 +157,8 @@ fun SuperAdminDashboardScreen(
     }
 
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Overview", "Academic CMS", "PDF Vault", "Payments", "Users & Security")
+    val chatTabTitle = if (unreadChatCount > 0) "Live Chat ($unreadChatCount)" else "Live Chat"
+    val tabs = listOf("Overview", "Academic CMS", "PDF Vault", "Payments", chatTabTitle, "Users & Security")
 
     // Modal state holders
     var showUnivDialog by remember { mutableStateOf(false) }
@@ -273,8 +288,17 @@ fun SuperAdminDashboardScreen(
         AdminUpiPaymentConfigDialog(
             current = gatewayConfig,
             onDismiss = { showGatewayConfigDialog = false },
-            onSave = { merch, upi, qrBase64, instructions, enabled ->
-                adminViewModel.saveUpiPaymentConfig(merch, upi, qrBase64, instructions, enabled)
+            onSave = { merch, upi, qrBase64, instructions, enabled, rzpEnabled, rzpKeyId, cfUrl ->
+                adminViewModel.saveUpiPaymentConfig(
+                    merchantName = merch,
+                    upiMerchantHandle = upi,
+                    qrImageBase64 = qrBase64,
+                    paymentInstructions = instructions,
+                    enabled = enabled,
+                    razorpayEnabled = rzpEnabled,
+                    razorpayKeyId = rzpKeyId,
+                    cloudFunctionsBaseUrl = cfUrl
+                )
                 showGatewayConfigDialog = false
             }
         )
@@ -295,7 +319,19 @@ fun SuperAdminDashboardScreen(
             EduTopAppBar(
                 title = "Super Admin Dashboard",
                 subtitle = "EDUSANGAM Owner CMS & Security Control",
-                onBack = onBack
+                onBack = onBack,
+                actions = {
+                    IconButton(
+                        onClick = onOpenBroadcastNotifications,
+                        modifier = Modifier.testTag("admin_notification_bell_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Notifications,
+                            contentDescription = "Broadcast Notifications Manager",
+                            tint = RoyalBlueDeep
+                        )
+                    }
+                }
             )
         }
     ) { innerPadding ->
@@ -434,7 +470,15 @@ fun SuperAdminDashboardScreen(
                     onReject = { adminViewModel.rejectTransaction(it.id, "Payment reference could not be verified.") }
                 )
 
-                4 -> AdminUsersSecurityTab(
+                4 -> AdminLiveChatInboxTab(
+                    threadsState = chatThreadsState,
+                    adminPresence = adminPresence,
+                    totalUnreadCount = unreadChatCount,
+                    onToggleOnline = onToggleAdminOnline,
+                    onOpenThread = onOpenChatThread
+                )
+
+                5 -> AdminUsersSecurityTab(
                     users = users,
                     resetRequests = resetRequests,
                     securityLogs = securityLogs,
@@ -1119,18 +1163,81 @@ private fun AdminPaymentsTab(
     val clipboard = LocalClipboardManager.current
     var copiedUtrId by remember { mutableStateOf<String?>(null) }
     var selectedFilter by remember { mutableStateOf("ALL") }
+    var searchQuery by remember { mutableStateOf("") }
+    var confirmingVerifyTxn by remember { mutableStateOf<PaymentTransaction?>(null) }
+    var confirmingRejectTxn by remember { mutableStateOf<PaymentTransaction?>(null) }
 
     val usersByUid = remember(users) {
         users.associateBy { it.id.ifBlank { it.userId } }
     }
-    val filteredTxns = remember(transactions, selectedFilter) {
-        when (selectedFilter) {
+
+    // Revenue & Payment Analytics
+    val successfulTxns = remember(transactions) { transactions.filter { it.isSuccessful } }
+    val pendingTxns = remember(transactions) { transactions.filter { it.isPendingLike } }
+    val failedTxns = remember(transactions) { transactions.filter { it.isFailedLike } }
+    val totalRevenueInr = remember(successfulTxns) { successfulTxns.sumOf { it.amountInr } }
+
+    val filteredTxns = remember(transactions, selectedFilter, searchQuery, usersByUid) {
+        val statusFiltered = when (selectedFilter) {
             "UTR_SUBMITTED" -> transactions.filter { it.status == "VERIFICATION_SUBMITTED" }
             "PENDING" -> transactions.filter { it.status == "PENDING" }
-            "VERIFIED" -> transactions.filter { it.status == "VERIFIED" }
-            "FAILED" -> transactions.filter { it.status == "FAILED" || it.status == "CANCELLED" }
+            "SUCCESS" -> transactions.filter { it.isSuccessful }
+            "FAILED" -> transactions.filter { it.isFailedLike }
             else -> transactions
         }
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) statusFiltered
+        else statusFiltered.filter { txn ->
+            val name = usersByUid[txn.userId]?.fullName.orEmpty().lowercase()
+            name.contains(q) ||
+                txn.userEmail.lowercase().contains(q) ||
+                txn.materialTitle.lowercase().contains(q) ||
+                txn.id.lowercase().contains(q) ||
+                txn.gatewayReference.lowercase().contains(q) ||
+                txn.razorpayPaymentId.lowercase().contains(q)
+        }
+    }
+
+    confirmingVerifyTxn?.let { target ->
+        AlertDialog(
+            onDismissRequest = { confirmingVerifyTxn = null },
+            title = { Text("Confirm Payment Verification") },
+            text = {
+                Text(
+                    "Verify ₹${target.amountInr} payment for '${target.materialTitle}' (${target.userEmail})? This will unlock ONLY this PDF for the student."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onVerifyAndUnlock(target)
+                        confirmingVerifyTxn = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen, contentColor = PureWhite)
+                ) { Text("Verify & Unlock") }
+            },
+            dismissButton = { TextButton(onClick = { confirmingVerifyTxn = null }) { Text("Cancel") } }
+        )
+    }
+
+    confirmingRejectTxn?.let { target ->
+        AlertDialog(
+            onDismissRequest = { confirmingRejectTxn = null },
+            title = { Text("Mark Transaction Failed?") },
+            text = {
+                Text("Reject transaction ${target.id} for ${target.userEmail}? No PDF will be unlocked.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onReject(target)
+                        confirmingRejectTxn = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ErrorCrimson, contentColor = PureWhite)
+                ) { Text("Mark Failed") }
+            },
+            dismissButton = { TextButton(onClick = { confirmingRejectTxn = null }) { Text("Cancel") } }
+        )
     }
 
     LazyColumn(
@@ -1138,8 +1245,23 @@ private fun AdminPaymentsTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Revenue & Transaction Analytics Summary
+        item(key = "payments_analytics_row1") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AdminMetricCard("Total Revenue", "₹$totalRevenueInr", Modifier.weight(1f))
+                AdminMetricCard("Successful", "${successfulTxns.size}", Modifier.weight(1f))
+            }
+        }
+        item(key = "payments_analytics_row2") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AdminMetricCard("Pending", "${pendingTxns.size}", Modifier.weight(1f))
+                AdminMetricCard("Failed / Expired", "${failedTxns.size}", Modifier.weight(1f))
+            }
+        }
+
         item(key = "payments_upi_card") {
-            val isReady = gatewayConfig.enabled && (gatewayConfig.upiMerchantHandle.isNotBlank() || gatewayConfig.qrImageBase64.isNotBlank())
+            val isReady = (gatewayConfig.razorpayEnabled && gatewayConfig.cloudFunctionsBaseUrl.isNotBlank()) ||
+                (gatewayConfig.enabled && (gatewayConfig.upiMerchantHandle.isNotBlank() || gatewayConfig.qrImageBase64.isNotBlank()))
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
@@ -1154,9 +1276,13 @@ private fun AdminPaymentsTab(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("UPI & QR Scanner Only", style = MaterialTheme.typography.titleMedium, color = PureWhite)
+                        Text("Payment & Razorpay Settings", style = MaterialTheme.typography.titleMedium, color = PureWhite)
                         StatusPill(
-                            text = if (isReady) "UPI ACTIVE" else "SETUP NEEDED",
+                            text = when {
+                                gatewayConfig.razorpayEnabled -> "RAZORPAY READY"
+                                isReady -> "UPI ACTIVE"
+                                else -> "SETUP NEEDED"
+                            },
                             containerColor = if (isReady) SuccessContainer else GoldContainerLight,
                             contentColor = if (isReady) SuccessGreen else NavyDeep
                         )
@@ -1167,13 +1293,7 @@ private fun AdminPaymentsTab(
                         color = GoldLight
                     )
                     Text(
-                        text = buildString {
-                            append("QR Mode: ")
-                            if (gatewayConfig.upiMerchantHandle.isNotBlank()) append("Auto Exact-₹ QR + 1-Tap UPI")
-                            if (gatewayConfig.qrImageBase64.isNotBlank() && gatewayConfig.upiMerchantHandle.isNotBlank()) append(" + ")
-                            if (gatewayConfig.qrImageBase64.isNotBlank()) append("Uploaded Merchant QR")
-                            if (gatewayConfig.qrImageBase64.isBlank() && gatewayConfig.upiMerchantHandle.isBlank()) append("None configured")
-                        },
+                        text = "Cloud Functions: ${gatewayConfig.cloudFunctionsBaseUrl.ifBlank { "Not configured yet (required for Razorpay & FCM push)" }}",
                         style = MaterialTheme.typography.labelSmall,
                         color = PureWhite.copy(alpha = 0.9f)
                     )
@@ -1184,14 +1304,33 @@ private fun AdminPaymentsTab(
                     ) {
                         Icon(Icons.Default.Settings, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Edit UPI ID & QR Scanner", fontWeight = FontWeight.Bold)
+                        Text("Configure UPI / Razorpay & Functions", fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
 
         item(key = "payments_header") {
-            SectionHeader("Student UPI Transactions", subtitle = "${filteredTxns.size} shown • ${transactions.size} total")
+            SectionHeader("Complete Payment History", subtitle = "${filteredTxns.size} shown • ${transactions.size} total")
+        }
+
+        item(key = "payments_search") {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search student, PDF, TXN ID, or UTR…") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotBlank()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().testTag("admin_payments_search_input")
+            )
         }
 
         item(key = "payments_filters") {
@@ -1203,10 +1342,10 @@ private fun AdminPaymentsTab(
             ) {
                 val filterItems = listOf(
                     "ALL" to "All (${transactions.size})",
+                    "SUCCESS" to "Successful (${successfulTxns.size})",
                     "UTR_SUBMITTED" to "UTR Submitted (${transactions.count { it.status == "VERIFICATION_SUBMITTED" }})",
-                    "PENDING" to "Awaiting UTR (${transactions.count { it.status == "PENDING" }})",
-                    "VERIFIED" to "Verified (${transactions.count { it.status == "VERIFIED" }})",
-                    "FAILED" to "Rejected (${transactions.count { it.status == "FAILED" || it.status == "CANCELLED" }})"
+                    "PENDING" to "Pending (${transactions.count { it.status == "PENDING" }})",
+                    "FAILED" to "Failed/Expired (${failedTxns.size})"
                 )
                 filterItems.forEach { (code, label) ->
                     FilterChip(
@@ -1222,7 +1361,7 @@ private fun AdminPaymentsTab(
             item(key = "payments_empty") {
                 EmptyAcademicState(
                     title = "No Transactions in This Filter",
-                    description = "Student PDF UPI/QR orders and 12-digit UTR verification requests will appear here in real time."
+                    description = "Student Razorpay UPI QR orders and UPI/UTR payment records will appear here in real time."
                 )
             }
         } else {
@@ -1245,7 +1384,7 @@ private fun AdminPaymentsTab(
                             TransactionStatusPill(txn.status)
                         }
 
-                        // Clear Student Identity Block so Admin knows EXACTLY who paid
+                        // Clear Student Identity Block
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                             shape = RoundedCornerShape(10.dp),
@@ -1254,6 +1393,7 @@ private fun AdminPaymentsTab(
                             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text("Student: $studentName", style = MaterialTheme.typography.labelLarge, color = NavyDeep, fontWeight = FontWeight.SemiBold)
                                 Text("Email: ${txn.userEmail}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("UID: ${txn.userId.take(16)}…", style = MaterialTheme.typography.labelSmall, color = SlateTextSecondary)
                                 if (studentPhone != null) {
                                     Text("Phone: $studentPhone", style = MaterialTheme.typography.bodySmall, color = NavyPrimary)
                                 }
@@ -1267,8 +1407,9 @@ private fun AdminPaymentsTab(
                             }
                         }
 
-                        // Prominent Highlighted UPI UTR Box with One-Tap Copy
-                        if (txn.gatewayReference.isNotBlank()) {
+                        // Highlighted Payment Reference / Gateway ID / UTR Box
+                        val displayRef = txn.razorpayPaymentId.ifBlank { txn.gatewayReference }
+                        if (displayRef.isNotBlank()) {
                             Surface(
                                 color = GoldContainerLight,
                                 shape = RoundedCornerShape(10.dp),
@@ -1281,9 +1422,13 @@ private fun AdminPaymentsTab(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("UPI UTR / Reference Number", style = MaterialTheme.typography.labelSmall, color = GoldDark)
                                         Text(
-                                            text = txn.gatewayReference,
+                                            text = if (txn.razorpayPaymentId.isNotBlank()) "Razorpay Payment ID" else "UPI UTR / Reference Number",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = GoldDark
+                                        )
+                                        Text(
+                                            text = displayRef,
                                             style = MaterialTheme.typography.titleMedium,
                                             color = NavyDeep,
                                             fontWeight = FontWeight.Bold
@@ -1294,38 +1439,31 @@ private fun AdminPaymentsTab(
                                     }
                                     IconButton(
                                         onClick = {
-                                            clipboard.setText(AnnotatedString(txn.gatewayReference))
+                                            clipboard.setText(AnnotatedString(displayRef))
                                             copiedUtrId = txn.id
                                         }
                                     ) {
-                                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy UTR", tint = NavyDeep)
+                                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy Payment Ref", tint = NavyDeep)
                                     }
                                 }
                             }
-                        } else {
-                            Surface(
-                                color = WarningContainer.copy(alpha = 0.7f),
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.6f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "UTR Not Submitted Yet — Student opened checkout but has not submitted their 12-digit UTR number yet.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = NavyDeep,
-                                    modifier = Modifier.padding(10.dp)
-                                )
-                            }
                         }
 
-                        Text("Order ID: ${txn.id}", style = MaterialTheme.typography.labelSmall, color = GoldDark)
-                        Text(formatTimestamp(txn.updatedAt ?: txn.createdAt), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Transaction ID: ${txn.id}", style = MaterialTheme.typography.labelSmall, color = GoldDark)
+                        if (txn.razorpayOrderId.isNotBlank()) {
+                            Text("Razorpay Order: ${txn.razorpayOrderId}", style = MaterialTheme.typography.labelSmall, color = RoyalBluePrimary)
+                        }
+                        Text(
+                            "${txn.gatewayProvider} • ${formatTimestamp(txn.verifiedAt ?: txn.updatedAt ?: txn.createdAt)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
 
                         if (txn.status == "PENDING" || txn.status == "VERIFICATION_SUBMITTED") {
                             HorizontalDivider()
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
-                                    onClick = { onVerifyAndUnlock(txn) },
+                                    onClick = { confirmingVerifyTxn = txn },
                                     modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("admin_verify_txn_${txn.id}"),
                                     colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen)
                                 ) {
@@ -1334,7 +1472,7 @@ private fun AdminPaymentsTab(
                                     Text("Verify & Unlock")
                                 }
                                 OutlinedButton(
-                                    onClick = { onReject(txn) },
+                                    onClick = { confirmingRejectTxn = txn },
                                     modifier = Modifier.weight(1f).heightIn(min = 44.dp)
                                 ) {
                                     Text("Reject", color = ErrorCrimson)

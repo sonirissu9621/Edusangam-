@@ -1325,6 +1325,8 @@ class EduSangamRepository(
             }
 
             val ref = db.collection("study_materials").document(materialId)
+            val generatedProductId = "PROD_${materialId.uppercase().take(24)}"
+            val storagePath = "protected_pdfs/$materialId/document.pdf"
             if (existingMaterialId.isNullOrBlank()) {
                 ref.set(
                     mapOf(
@@ -1333,6 +1335,9 @@ class EduSangamRepository(
                         "academicYearId" to academicYearId,
                         "semesterId" to semesterId,
                         "subjectId" to subjectId,
+                        "productId" to generatedProductId,
+                        "category" to normalizedType,
+                        "storagePath" to storagePath,
                         "title" to title.trim().take(200),
                         "description" to description.trim().take(1000),
                         "priceInr" to effectivePrice,
@@ -1352,6 +1357,8 @@ class EduSangamRepository(
             } else {
                 ref.update(
                     mapOf(
+                        "category" to normalizedType,
+                        "storagePath" to storagePath,
                         "title" to title.trim().take(200),
                         "description" to description.trim().take(1000),
                         "priceInr" to effectivePrice,
@@ -1482,8 +1489,8 @@ class EduSangamRepository(
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(UserPurchase::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .filter { it.status == "VERIFIED" }
-                        .sortedByDescending { it.purchasedAt ?: Timestamp(0, 0) }
+                        .filter { it.isVerifiedPurchase }
+                        .sortedByDescending { it.verifiedAt ?: it.purchasedAt ?: Timestamp(0, 0) }
                 }
                 .logAndRethrow(OperationType.LIST, "users/$userId/purchases", uid)
         )
@@ -1528,20 +1535,26 @@ class EduSangamRepository(
         upiMerchantHandle: String,
         qrImageBase64: String,
         paymentInstructions: String,
-        enabled: Boolean
+        enabled: Boolean,
+        razorpayEnabled: Boolean = false,
+        razorpayKeyId: String = "",
+        cloudFunctionsBaseUrl: String = ""
     ): Result<Unit> {
         val path = "app_config/${EduSangamConstants.PAYMENT_CONFIG_DOC_ID}"
         return try {
             requireUserId()
             val payload = mapOf(
-                "providerName" to "UPI & QR Scanner",
+                "providerName" to if (razorpayEnabled) "Razorpay UPI + QR" else "UPI & QR Scanner",
                 "merchantName" to merchantName.trim().ifBlank { "EDUSANGAM" }.take(120),
-                "publicKeyId" to "",
+                "publicKeyId" to razorpayKeyId.trim().take(160),
                 "orderCreationUrl" to "",
                 "verificationApiUrl" to "",
                 "upiMerchantHandle" to upiMerchantHandle.trim().take(120),
                 "qrImageBase64" to qrImageBase64.trim().take(340_000),
                 "paymentInstructions" to paymentInstructions.trim().take(400),
+                "razorpayEnabled" to razorpayEnabled,
+                "razorpayKeyId" to razorpayKeyId.trim().take(160),
+                "cloudFunctionsBaseUrl" to cloudFunctionsBaseUrl.trim().take(400),
                 "currency" to "INR",
                 "enabled" to enabled,
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -1621,14 +1634,17 @@ class EduSangamRepository(
             // Duplicate purchase prevention check
             val existingPurchase = db.collection("users").document(uid)
                 .collection("purchases").document(material.id).get().await()
-            if (existingPurchase.exists() && existingPurchase.getString("status") == "VERIFIED") {
+            val existingPaymentStatus = existingPurchase.getString("paymentStatus")
+            if (existingPurchase.exists() && existingPaymentStatus == "SUCCESS") {
                 return Result.failure(IllegalStateException("DUPLICATE_PURCHASE: You already own this PDF in My Library."))
             }
 
             val txnId = "TXN_EDS_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6).uppercase()}"
+            val paymentRef = "PAYREF_${UUID.randomUUID().toString().replace("-", "").take(10).uppercase()}"
             val payload = mapOf(
                 "userId" to uid,
                 "userEmail" to email.take(200),
+                "productId" to material.effectiveProductId.take(128),
                 "materialId" to material.id,
                 "materialTitle" to material.title.take(200),
                 "subjectName" to subjectName.take(160),
@@ -1636,6 +1652,7 @@ class EduSangamRepository(
                 "amountInr" to material.priceInr,
                 "currency" to "INR",
                 "gatewayProvider" to gatewayProvider.ifBlank { "UPI & QR Scanner" }.take(80),
+                "paymentReference" to paymentRef,
                 "status" to "PENDING",
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -1708,25 +1725,54 @@ class EduSangamRepository(
             batch.update(
                 txnRef,
                 mapOf(
-                    "status" to "VERIFIED",
+                    "status" to "SUCCESS",
+                    "verifiedAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
             val purchaseRef = db.collection("users").document(txn.userId)
                 .collection("purchases").document(txn.materialId)
+            val purchaseId = "PUR_${txn.id}"
             batch.set(
                 purchaseRef,
                 mapOf(
+                    "purchaseId" to purchaseId.take(128),
                     "userId" to txn.userId,
+                    "studentUid" to txn.userId,
+                    "productId" to txn.productId.ifBlank { txn.materialId }.take(128),
                     "materialId" to txn.materialId,
+                    "pdfId" to txn.materialId,
                     "materialTitle" to txn.materialTitle.take(200),
                     "subjectName" to txn.subjectName.take(160),
                     "programmeName" to txn.programmeName.take(160),
                     "transactionId" to txn.id,
+                    "gatewayPaymentId" to txn.gatewayReference.ifBlank { txn.razorpayPaymentId }.take(160),
                     "amountInr" to txn.amountInr,
-                    "status" to "VERIFIED",
+                    "amount" to txn.amountInr,
+                    "currency" to txn.currency.ifBlank { "INR" },
+                    "paymentStatus" to "SUCCESS",
                     "verifiedBy" to adminUid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "verifiedAt" to FieldValue.serverTimestamp(),
                     "purchasedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            val notifId = "pay_verified_${txn.id}".take(120)
+            val notifRef = db.collection("users").document(txn.userId)
+                .collection("notifications").document(notifId)
+            batch.set(
+                notifRef,
+                mapOf(
+                    "notificationId" to notifId,
+                    "userId" to txn.userId,
+                    "title" to "Payment Verified & PDF Unlocked",
+                    "message" to "Your payment of ₹${txn.amountInr} for '${txn.materialTitle}' has been verified. Open it anytime in My Purchases or My Library.",
+                    "audienceType" to "PAYMENT",
+                    "destinationType" to "PDF",
+                    "destinationId" to txn.materialId,
+                    "destinationLabel" to txn.materialTitle.take(160),
+                    "read" to false,
+                    "createdAt" to FieldValue.serverTimestamp()
                 )
             )
             batch.commit().await()

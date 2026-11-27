@@ -1,0 +1,19 @@
+{
+  "name": "edusangam-functions",
+  "description": "EDUSANGAM Firebase Cloud Functions for automated Razorpay UPI/QR payments, webhook verification, PDF unlocking, FCM broadcasts, and Live Chat alerts.",
+  "engines": {
+    "node": "20"
+  },
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test test/paymentLogic.test.js test/migrationLogic.test.js",
+    "migrate:purchases:dry": "node scripts/migrateLegacyPurchases.js",
+    "migrate:purchases:apply": "node scripts/migrateLegacyPurchases.js --apply",
+    "deploy": "firebase deploy --only functions"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.1",
+    "firebase-functions": "^6.1.0"
+  },
+  "private": true
+}

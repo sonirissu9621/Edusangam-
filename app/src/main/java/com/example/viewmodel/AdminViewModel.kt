@@ -292,14 +292,20 @@ class AdminViewModel(
         upiMerchantHandle: String,
         qrImageBase64: String,
         paymentInstructions: String,
-        enabled: Boolean
-    ) = runAdminTask("UPI & QR Scanner payment settings saved.") {
+        enabled: Boolean,
+        razorpayEnabled: Boolean = false,
+        razorpayKeyId: String = "",
+        cloudFunctionsBaseUrl: String = ""
+    ) = runAdminTask("Payment & Razorpay settings saved.") {
         repository.savePaymentGatewayConfig(
             merchantName = merchantName,
             upiMerchantHandle = upiMerchantHandle,
             qrImageBase64 = qrImageBase64,
             paymentInstructions = paymentInstructions,
-            enabled = enabled
+            enabled = enabled,
+            razorpayEnabled = razorpayEnabled,
+            razorpayKeyId = razorpayKeyId,
+            cloudFunctionsBaseUrl = cloudFunctionsBaseUrl
         )
     }
 

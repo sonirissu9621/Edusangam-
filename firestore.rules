@@ -13,7 +13,7 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_\\-:.]+$');
     }
 
     function incoming() {
@@ -41,6 +41,10 @@ service cloud.firestore {
 
     function isValidTimestamp(ts) {
       return ts is timestamp && ts <= request.time;
+    }
+
+    function isOptionalTimestamp(data, field) {
+      return !(field in data) || data[field] == null || isValidTimestamp(data[field]);
     }
 
     function isOptionalString(data, field, maxLen) {
@@ -72,7 +76,7 @@ service cloud.firestore {
         data.deviceResetCount is int && data.deviceResetCount >= 0 && data.deviceResetCount <= 1000 &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt) &&
-        (!('lastLoginAt' in data) || data.lastLoginAt == null || isValidTimestamp(data.lastLoginAt));
+        isOptionalTimestamp(data, 'lastLoginAt');
     }
 
     function isValidAdminRecord(data) {
@@ -161,6 +165,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'universityId', 'programmeId', 'academicYearId', 'semesterId', 'subjectId',
+          'productId', 'category', 'storagePath',
           'title', 'description', 'priceInr', 'materialType', 'isFree', 'examYear',
           'pageCount', 'fileSizeBytes', 'chunkCount',
           'sha256Checksum', 'published', 'uploadedBy', 'createdAt', 'updatedAt'
@@ -170,6 +175,9 @@ service cloud.firestore {
         isValidId(data.academicYearId) &&
         isValidId(data.semesterId) &&
         isValidId(data.subjectId) &&
+        isOptionalString(data, 'productId', 120) &&
+        isOptionalString(data, 'category', 80) &&
+        isOptionalString(data, 'storagePath', 300) &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 200 &&
         isOptionalString(data, 'description', 1000) &&
         (!('materialType' in data) || data.materialType in ['NOTES', 'PYQ']) &&
@@ -201,22 +209,33 @@ service cloud.firestore {
     function isValidPurchase(data) {
       return data.keys().hasAll([
           'userId', 'materialId', 'materialTitle', 'transactionId',
-          'amountInr', 'status', 'verifiedBy', 'purchasedAt'
+          'amountInr', 'paymentStatus', 'verifiedBy', 'purchasedAt'
         ]) &&
         data.keys().hasOnly([
-          'userId', 'materialId', 'materialTitle', 'subjectName', 'programmeName',
-          'transactionId', 'amountInr', 'status', 'verifiedBy', 'purchasedAt'
+          'purchaseId', 'userId', 'studentUid', 'productId', 'materialId', 'pdfId',
+          'materialTitle', 'subjectName', 'programmeName',
+          'transactionId', 'gatewayPaymentId', 'amountInr', 'amount', 'currency',
+          'paymentStatus', 'verifiedBy', 'createdAt', 'verifiedAt', 'purchasedAt'
         ]) &&
         isValidId(data.userId) &&
         isValidId(data.materialId) &&
+        isOptionalString(data, 'purchaseId', 128) &&
+        isOptionalString(data, 'studentUid', 128) &&
+        isOptionalString(data, 'productId', 128) &&
+        isOptionalString(data, 'pdfId', 128) &&
         data.materialTitle is string && data.materialTitle.size() >= 1 && data.materialTitle.size() <= 200 &&
         isOptionalString(data, 'subjectName', 160) &&
         isOptionalString(data, 'programmeName', 160) &&
         data.transactionId is string && data.transactionId.size() >= 4 && data.transactionId.size() <= 128 &&
+        isOptionalString(data, 'gatewayPaymentId', 160) &&
         data.amountInr is int && data.amountInr >= 1 && data.amountInr <= 100000 &&
-        data.status in ['VERIFIED', 'REVOKED'] &&
+        (!('amount' in data) || (data.amount is int && data.amount >= 1 && data.amount <= 100000)) &&
+        isOptionalString(data, 'currency', 10) &&
+        data.paymentStatus in ['SUCCESS', 'REVOKED'] &&
         data.verifiedBy is string && data.verifiedBy.size() >= 1 && data.verifiedBy.size() <= 128 &&
-        isValidTimestamp(data.purchasedAt);
+        isValidTimestamp(data.purchasedAt) &&
+        isOptionalTimestamp(data, 'createdAt') &&
+        isOptionalTimestamp(data, 'verifiedAt');
     }
 
     function isValidTransaction(data) {
@@ -226,12 +245,14 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'userId', 'userEmail', 'materialId', 'materialTitle', 'subjectName', 'programmeName',
-          'amountInr', 'currency', 'gatewayProvider', 'gatewayReference', 'status', 'failureReason',
-          'createdAt', 'updatedAt'
+          'userId', 'userEmail', 'productId', 'materialId', 'materialTitle', 'subjectName', 'programmeName',
+          'amountInr', 'currency', 'gatewayProvider', 'gatewayReference', 'paymentReference',
+          'razorpayOrderId', 'razorpayPaymentId', 'razorpayQrCodeId', 'qrCodeUrl', 'upiIntentUrl',
+          'status', 'failureReason', 'expiresAt', 'verifiedAt', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.userId) &&
         data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 200 &&
+        isOptionalString(data, 'productId', 128) &&
         isValidId(data.materialId) &&
         data.materialTitle is string && data.materialTitle.size() >= 1 && data.materialTitle.size() <= 200 &&
         isOptionalString(data, 'subjectName', 160) &&
@@ -240,8 +261,16 @@ service cloud.firestore {
         data.currency is string && data.currency.size() >= 2 && data.currency.size() <= 10 &&
         data.gatewayProvider is string && data.gatewayProvider.size() >= 1 && data.gatewayProvider.size() <= 80 &&
         isOptionalString(data, 'gatewayReference', 160) &&
-        data.status in ['PENDING', 'VERIFICATION_SUBMITTED', 'VERIFIED', 'FAILED', 'CANCELLED'] &&
+        isOptionalString(data, 'paymentReference', 160) &&
+        isOptionalString(data, 'razorpayOrderId', 160) &&
+        isOptionalString(data, 'razorpayPaymentId', 160) &&
+        isOptionalString(data, 'razorpayQrCodeId', 160) &&
+        isOptionalString(data, 'qrCodeUrl', 500) &&
+        isOptionalString(data, 'upiIntentUrl', 500) &&
+        data.status in ['PENDING', 'VERIFICATION_SUBMITTED', 'VERIFIED', 'SUCCESS', 'FAILED', 'EXPIRED', 'CANCELLED'] &&
         isOptionalString(data, 'failureReason', 400) &&
+        (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp) &&
+        isOptionalTimestamp(data, 'verifiedAt') &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -251,6 +280,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'providerName', 'merchantName', 'publicKeyId', 'orderCreationUrl',
           'verificationApiUrl', 'upiMerchantHandle', 'qrImageBase64', 'paymentInstructions',
+          'razorpayEnabled', 'razorpayKeyId', 'cloudFunctionsBaseUrl',
           'currency', 'enabled', 'updatedAt'
         ]) &&
         data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 80 &&
@@ -261,6 +291,9 @@ service cloud.firestore {
         isOptionalString(data, 'upiMerchantHandle', 120) &&
         isOptionalString(data, 'qrImageBase64', 350000) &&
         isOptionalString(data, 'paymentInstructions', 400) &&
+        (!('razorpayEnabled' in data) || data.razorpayEnabled is bool) &&
+        isOptionalString(data, 'razorpayKeyId', 160) &&
+        isOptionalString(data, 'cloudFunctionsBaseUrl', 400) &&
         data.currency is string && data.currency.size() >= 2 && data.currency.size() <= 10 &&
         data.enabled is bool &&
         isValidTimestamp(data.updatedAt);
@@ -278,6 +311,15 @@ service cloud.firestore {
         isOptionalString(data, 'telegramLink', 240) &&
         isOptionalString(data, 'supportHours', 120) &&
         isOptionalString(data, 'supportNote', 600) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAdminPresence(data) {
+      return data.keys().hasAll(['online', 'updatedAt']) &&
+        data.keys().hasOnly(['online', 'statusText', 'updatedBy', 'updatedAt']) &&
+        data.online is bool &&
+        isOptionalString(data, 'statusText', 120) &&
+        isOptionalString(data, 'updatedBy', 128) &&
         isValidTimestamp(data.updatedAt);
     }
 
@@ -310,7 +352,8 @@ service cloud.firestore {
         data.eventType in [
           'DEVICE_BOUND', 'LOGIN_VERIFIED', 'DEVICE_MISMATCH_DENIED',
           'DEVICE_RESET_REQUESTED', 'DEVICE_RESET_AUTHORIZED',
-          'PAYMENT_VERIFIED', 'PDF_UPLOADED', 'ADMIN_ROLE_CHANGED'
+          'PAYMENT_VERIFIED', 'PDF_UPLOADED', 'ADMIN_ROLE_CHANGED',
+          'BROADCAST_SENT'
         ] &&
         data.deviceId is string && data.deviceId.size() <= 128 &&
         data.deviceName is string && data.deviceName.size() <= 120 &&
@@ -318,7 +361,109 @@ service cloud.firestore {
         isValidTimestamp(data.createdAt);
     }
 
-    // --- USERS & INDIVIDUAL PURCHASES ---
+    function isValidFcmToken(data) {
+      return data.keys().hasAll(['token', 'deviceId', 'platform', 'updatedAt']) &&
+        data.keys().hasOnly(['token', 'deviceId', 'deviceName', 'platform', 'updatedAt']) &&
+        data.token is string && data.token.size() >= 20 && data.token.size() <= 512 &&
+        data.deviceId is string && data.deviceId.size() >= 1 && data.deviceId.size() <= 128 &&
+        isOptionalString(data, 'deviceName', 120) &&
+        data.platform in ['android', 'web', 'ios'] &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBroadcastNotification(data) {
+      return data.keys().hasAll([
+          'title', 'message', 'audienceType', 'sentBy', 'recipientCount', 'archived', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title', 'message', 'audienceType', 'targetUids', 'targetGroup',
+          'destinationType', 'destinationId', 'destinationLabel',
+          'sentBy', 'sentByEmail', 'recipientCount', 'pushSentCount', 'pushFailedCount',
+          'archived', 'createdAt', 'updatedAt'
+        ]) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 2000 &&
+        data.audienceType in ['ALL', 'INDIVIDUAL', 'GROUP'] &&
+        (!('targetUids' in data) || (data.targetUids is list && data.targetUids.size() <= 500)) &&
+        isOptionalString(data, 'targetGroup', 80) &&
+        (!('destinationType' in data) || data.destinationType in ['NONE', 'PDF', 'COURSE', 'ANNOUNCEMENT', 'PAGE']) &&
+        isOptionalString(data, 'destinationId', 160) &&
+        isOptionalString(data, 'destinationLabel', 160) &&
+        data.sentBy is string && data.sentBy.size() >= 1 && data.sentBy.size() <= 128 &&
+        isOptionalString(data, 'sentByEmail', 200) &&
+        data.recipientCount is int && data.recipientCount >= 0 && data.recipientCount <= 500000 &&
+        (!('pushSentCount' in data) || (data.pushSentCount is int && data.pushSentCount >= 0)) &&
+        (!('pushFailedCount' in data) || (data.pushFailedCount is int && data.pushFailedCount >= 0)) &&
+        data.archived is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserNotification(data) {
+      return data.keys().hasAll(['notificationId', 'userId', 'title', 'message', 'read', 'createdAt']) &&
+        data.keys().hasOnly([
+          'notificationId', 'userId', 'title', 'message', 'audienceType',
+          'destinationType', 'destinationId', 'destinationLabel',
+          'read', 'readAt', 'createdAt'
+        ]) &&
+        isValidId(data.notificationId) &&
+        isValidId(data.userId) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 2000 &&
+        (!('audienceType' in data) || data.audienceType in ['ALL', 'INDIVIDUAL', 'GROUP', 'PAYMENT', 'SYSTEM']) &&
+        (!('destinationType' in data) || data.destinationType in ['NONE', 'PDF', 'COURSE', 'ANNOUNCEMENT', 'PAGE']) &&
+        isOptionalString(data, 'destinationId', 160) &&
+        isOptionalString(data, 'destinationLabel', 160) &&
+        data.read is bool &&
+        isOptionalTimestamp(data, 'readAt') &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidSupportChatThread(data) {
+      return data.keys().hasAll([
+          'studentUid', 'studentName', 'studentEmail', 'lastMessage',
+          'lastMessageSenderRole', 'unreadByAdmin', 'unreadByStudent',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'studentUid', 'studentName', 'studentEmail', 'lastMessage',
+          'lastMessageSenderRole', 'lastMessageAt', 'unreadByAdmin', 'unreadByStudent',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.studentUid) &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120 &&
+        data.studentEmail is string && data.studentEmail.size() >= 3 && data.studentEmail.size() <= 200 &&
+        data.lastMessage is string && data.lastMessage.size() <= 1000 &&
+        data.lastMessageSenderRole in ['student', 'admin'] &&
+        isOptionalTimestamp(data, 'lastMessageAt') &&
+        data.unreadByAdmin is int && data.unreadByAdmin >= 0 && data.unreadByAdmin <= 10000 &&
+        data.unreadByStudent is int && data.unreadByStudent >= 0 && data.unreadByStudent <= 10000 &&
+        data.status in ['OPEN', 'RESOLVED'] &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll([
+          'conversationId', 'studentUid', 'senderUid', 'senderName',
+          'senderRole', 'text', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'conversationId', 'studentUid', 'senderUid', 'senderName',
+          'senderRole', 'text', 'status', 'createdAt', 'readAt'
+        ]) &&
+        isValidId(data.conversationId) &&
+        isValidId(data.studentUid) &&
+        isValidId(data.senderUid) &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120 &&
+        data.senderRole in ['student', 'admin'] &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
+        data.status in ['SENT', 'DELIVERED', 'READ'] &&
+        isValidTimestamp(data.createdAt) &&
+        isOptionalTimestamp(data, 'readAt');
+    }
+
+    // --- USERS, PURCHASES, FCM TOKENS & USER NOTIFICATIONS ---
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
@@ -333,7 +478,6 @@ service cloud.firestore {
         (incoming().role == 'student' || (incoming().role == 'super_admin' && isAdmin()));
 
       // Action-based update: normal users can edit profile/session or bind device ONLY when reset (registeredDeviceId == '')
-      // Normal users can NEVER overwrite an already-registered device or escalate role/accountStatus
       allow update: if isSignedIn() && isValidId(userId) &&
         isValidUserProfile(incoming()) &&
         incoming().userId == existing().userId &&
@@ -354,7 +498,7 @@ service cloud.firestore {
                   'fullName', 'phone', 'programmePref', 'activeSessionId', 'lastLoginAt', 'updatedAt'
                 ])
               ) ||
-              // Action 2: Re-bind device ONLY after Super Admin authorized a device reset (existing registeredDeviceId is empty)
+              // Action 2: Re-bind device ONLY after Super Admin authorized a device reset
               (
                 existing().registeredDeviceId == '' &&
                 incoming().registeredDeviceId.size() >= 8 &&
@@ -368,7 +512,7 @@ service cloud.firestore {
 
       allow delete: if isAdmin() && isValidId(userId);
 
-      // Individual verified PDF entitlements — written ONLY by Super Admin or verified backend
+      // Individual verified PDF entitlements — written ONLY by Super Admin or verified Cloud Function backend
       match /purchases/{materialId} {
         allow get: if isSignedIn() && isValidId(userId) && isValidId(materialId) && (isOwner(userId) || isAdmin());
         allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
@@ -382,6 +526,127 @@ service cloud.firestore {
           incoming().materialId == existing().materialId &&
           incoming().purchasedAt == existing().purchasedAt;
         allow delete: if isAdmin() && isValidId(userId) && isValidId(materialId);
+      }
+
+      // Per-user FCM device tokens — owner manages own tokens; admin/backend reads for push delivery
+      match /fcm_tokens/{tokenId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create, update: if isSignedIn() && isValidId(userId) && isValidId(tokenId) &&
+          isOwner(userId) && isValidFcmToken(incoming());
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(tokenId) &&
+          (isOwner(userId) || isAdmin());
+      }
+
+      // Per-student notification inbox — ONLY Admin/Backend creates; student can ONLY read & mark as read!
+      match /notifications/{notificationId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(notificationId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow create: if isAdmin() && isValidId(userId) && isValidId(notificationId) &&
+          isValidUserNotification(incoming()) &&
+          incoming().userId == userId;
+        allow update: if isSignedIn() && isValidId(userId) && isValidId(notificationId) &&
+          isValidUserNotification(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().notificationId == existing().notificationId &&
+          incoming().createdAt == existing().createdAt && (
+            isAdmin() ||
+            (
+              isOwner(userId) &&
+              incoming().read == true &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['read', 'readAt'])
+            )
+          );
+        allow delete: if isAdmin() && isValidId(userId) && isValidId(notificationId);
+      }
+    }
+
+    // --- ADMIN BROADCAST NOTIFICATIONS MASTER HISTORY (ADMIN ONLY) ---
+    match /notifications/{notificationId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidId(notificationId) &&
+        isValidBroadcastNotification(incoming()) &&
+        incoming().sentBy == request.auth.uid;
+      allow update: if isAdmin() && isValidId(notificationId) &&
+        isValidBroadcastNotification(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(notificationId);
+    }
+
+    // --- REAL-TIME LIVE CHAT SUPPORT (STRICT STUDENT ISOLATION) ---
+    match /support_chats/{studentUid} {
+      allow get: if isSignedIn() && isValidId(studentUid) && (isOwner(studentUid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() && isValidId(studentUid) &&
+        isValidSupportChatThread(incoming()) &&
+        incoming().studentUid == studentUid && (
+          isAdmin() ||
+          (
+            isOwner(studentUid) &&
+            incoming().lastMessageSenderRole == 'student' &&
+            incoming().unreadByStudent == 0 &&
+            incoming().status == 'OPEN'
+          )
+        );
+
+      allow update: if isSignedIn() && isValidId(studentUid) &&
+        isValidSupportChatThread(incoming()) &&
+        incoming().studentUid == existing().studentUid &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          (
+            isOwner(studentUid) &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'studentName', 'studentEmail', 'lastMessage', 'lastMessageSenderRole',
+              'lastMessageAt', 'unreadByAdmin', 'unreadByStudent', 'updatedAt'
+            ]) &&
+            (
+              incoming().lastMessageSenderRole == 'student' ||
+              (
+                incoming().lastMessageSenderRole == existing().lastMessageSenderRole &&
+                incoming().lastMessage == existing().lastMessage &&
+                incoming().unreadByStudent == 0
+              )
+            )
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(studentUid);
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(studentUid) && isValidId(messageId) &&
+          (isOwner(studentUid) || isAdmin());
+        allow list: if isSignedIn() && isValidId(studentUid) &&
+          (isOwner(studentUid) || isAdmin());
+
+        allow create: if isSignedIn() && isValidId(studentUid) && isValidId(messageId) &&
+          isValidChatMessage(incoming()) &&
+          incoming().conversationId == studentUid &&
+          incoming().studentUid == studentUid &&
+          incoming().senderUid == request.auth.uid && (
+            (isOwner(studentUid) && incoming().senderRole == 'student' && incoming().status == 'SENT') ||
+            (isAdmin() && incoming().senderRole == 'admin')
+          );
+
+        allow update: if isSignedIn() && isValidId(studentUid) && isValidId(messageId) &&
+          isValidChatMessage(incoming()) &&
+          incoming().conversationId == existing().conversationId &&
+          incoming().studentUid == existing().studentUid &&
+          incoming().senderUid == existing().senderUid &&
+          incoming().senderRole == existing().senderRole &&
+          incoming().text == existing().text &&
+          incoming().createdAt == existing().createdAt && (
+            (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'readAt'])) ||
+            (
+              isOwner(studentUid) &&
+              existing().senderRole == 'admin' &&
+              incoming().status == 'READ' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'readAt'])
+            )
+          );
+
+        allow delete: if isAdmin() && isValidId(studentUid) && isValidId(messageId);
       }
     }
 
@@ -467,7 +732,7 @@ service cloud.firestore {
         ) ||
         (
           exists(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(materialId)) &&
-          get(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(materialId)).data.status == 'VERIFIED'
+          get(/databases/$(database)/documents/users/$(request.auth.uid)/purchases/$(materialId)).data.paymentStatus == 'SUCCESS'
         )
       );
       allow list: if isAdmin();
@@ -484,15 +749,18 @@ service cloud.firestore {
       allow list: if isSignedIn() &&
         (resource.data.userId == request.auth.uid || isAdmin());
 
-      // Students can initiate PENDING order for an existing published study material (never VERIFIED)
+      // Students can initiate PENDING order for an existing published study material (never VERIFIED/SUCCESS)
       allow create: if isSignedIn() && isValidId(transactionId) &&
         isValidTransaction(incoming()) &&
         incoming().userId == request.auth.uid &&
         incoming().status == 'PENDING' &&
+        !('verifiedAt' in incoming()) &&
+        !('razorpayPaymentId' in incoming()) &&
         exists(/databases/$(database)/documents/study_materials/$(incoming().materialId));
 
-      // Action-based update: Students can only submit gateway reference or cancel while PENDING;
-      // Terminal states (VERIFIED, FAILED, CANCELLED) are locked for non-admins. Only Super Admin can mark VERIFIED/FAILED.
+      // Action-based update: Students can ONLY submit gateway reference or cancel while PENDING;
+      // Terminal states (VERIFIED, SUCCESS, FAILED, EXPIRED, CANCELLED) are locked for non-admins.
+      // Only Admin or trusted Cloud Functions (Admin SDK) can mark VERIFIED/SUCCESS/FAILED/EXPIRED.
       allow update: if isSignedIn() && isValidId(transactionId) &&
         isValidTransaction(incoming()) &&
         incoming().userId == existing().userId &&
@@ -511,13 +779,19 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(transactionId);
     }
 
-    // --- PUBLIC PAYMENT GATEWAY & SUPPORT CONFIG (ADMIN WRITE ONLY) ---
+    // --- WEBHOOK IDEMPOTENCY LEDGER (BACKEND ADMIN SDK ONLY) ---
+    match /webhook_events/{eventId} {
+      allow read, write: if false;
+    }
+
+    // --- PUBLIC PAYMENT GATEWAY, SUPPORT & ADMIN PRESENCE CONFIG (ADMIN WRITE ONLY) ---
     match /app_config/{configId} {
       allow get: if isSignedIn() && isValidId(configId);
       allow list: if isAdmin();
       allow create, update: if isAdmin() && isValidId(configId) && (
         (configId == 'support_contact' && isValidSupportConfig(incoming())) ||
-        (configId != 'support_contact' && isValidGatewayConfig(incoming()))
+        (configId == 'admin_presence' && isValidAdminPresence(incoming())) ||
+        (configId != 'support_contact' && configId != 'admin_presence' && isValidGatewayConfig(incoming()))
       );
       allow delete: if isAdmin() && isValidId(configId);
     }
