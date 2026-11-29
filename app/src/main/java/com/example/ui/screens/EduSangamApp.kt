@@ -1021,11 +1021,6 @@ private fun VerifiedMainAppNavigation(
                     onCashfreeLaunchError = { orderId, errMsg ->
                         catalogViewModel.onCashfreeSdkFailure(orderId, errMsg)
                     },
-                    onSubmitReference = { txnId, ref ->
-                        catalogViewModel.submitPaymentReferenceForVerification(txnId, matId, ref) { id ->
-                            navController.navigate(Routes.paymentStatus(id))
-                        }
-                    },
                     onOpenPdfReader = { id -> navController.navigate(Routes.pdfReader(id)) },
                     onOpenLibrary = { navController.navigate(Routes.MY_LIBRARY) },
                     onBack = { navController.popBackStack() }
@@ -1044,16 +1039,8 @@ private fun VerifiedMainAppNavigation(
                     transactionId = txnId,
                     transaction = txn,
                     isPurchaseUnlocked = isPurchaseUnlocked,
-                    isSubmittingUtr = checkoutState.isProcessing || checkoutState.isVerifyingBackend,
-                    utrErrorMessage = if (checkoutState.isError) checkoutState.message else null,
-                    onSubmitPendingUtr = { ref ->
-                        catalogViewModel.submitPaymentReferenceForVerification(
-                            transactionId = txnId,
-                            materialId = txn?.materialId.orEmpty(),
-                            gatewayReference = ref,
-                            onNavigateToStatus = {}
-                        )
-                    },
+                    isVerifyingStatus = checkoutState.isProcessing || checkoutState.isVerifyingBackend,
+                    statusErrorMessage = if (checkoutState.isError) checkoutState.message else null,
                     onVerifyCashfreeStatus = { orderId ->
                         catalogViewModel.verifyCashfreePaymentOnBackend(orderId)
                     },

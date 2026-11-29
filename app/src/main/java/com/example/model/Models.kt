@@ -196,7 +196,7 @@ data class PaymentTransaction(
     val programmeName: String = "",
     val amountInr: Long = 0L,
     val currency: String = "INR",
-    val gatewayProvider: String = "UPI & QR Scanner",
+    val gatewayProvider: String = "Cashfree PG",
     val gatewayReference: String = "",
     val paymentReference: String = "",
     val cashfreeOrderId: String = "",
@@ -293,7 +293,7 @@ data class SupportContactConfig(
     val phoneNumber: String = "",
     val telegramLink: String = "",
     val supportHours: String = "Mon–Sat, 10:00 AM – 7:00 PM IST",
-    val supportNote: String = "For payment verification queries, share your Transaction ID and 12-digit UTR number.",
+    val supportNote: String = "For payment verification queries, share your Cashfree Order / Transaction ID.",
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 

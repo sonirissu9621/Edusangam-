@@ -287,24 +287,16 @@ class AdminViewModel(
         repository.adminRejectTransaction(transactionId, reason)
     }
 
-    fun saveUpiPaymentConfig(
+    fun saveCashfreePaymentConfig(
         merchantName: String,
-        upiMerchantHandle: String,
-        qrImageBase64: String,
         paymentInstructions: String,
-        enabled: Boolean,
-        cashfreeEnabled: Boolean = true,
         cashfreeEnvironment: String = com.example.model.EduSangamConstants.DEFAULT_CASHFREE_ENVIRONMENT,
         paymentWorkerBaseUrl: String = com.example.model.EduSangamConstants.DEFAULT_PAYMENT_WORKER_BASE_URL,
         cloudFunctionsBaseUrl: String = ""
-    ) = runAdminTask("Payment & Cashfree settings saved.") {
+    ) = runAdminTask("Cashfree Payment Gateway settings saved.") {
         repository.savePaymentGatewayConfig(
             merchantName = merchantName,
-            upiMerchantHandle = upiMerchantHandle,
-            qrImageBase64 = qrImageBase64,
             paymentInstructions = paymentInstructions,
-            enabled = enabled,
-            cashfreeEnabled = cashfreeEnabled,
             cashfreeEnvironment = cashfreeEnvironment,
             paymentWorkerBaseUrl = paymentWorkerBaseUrl,
             cloudFunctionsBaseUrl = cloudFunctionsBaseUrl

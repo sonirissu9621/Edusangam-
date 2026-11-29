@@ -1532,11 +1532,7 @@ class EduSangamRepository(
 
     suspend fun savePaymentGatewayConfig(
         merchantName: String,
-        upiMerchantHandle: String,
-        qrImageBase64: String,
         paymentInstructions: String,
-        enabled: Boolean,
-        cashfreeEnabled: Boolean = true,
         cashfreeEnvironment: String = EduSangamConstants.DEFAULT_CASHFREE_ENVIRONMENT,
         paymentWorkerBaseUrl: String = EduSangamConstants.DEFAULT_PAYMENT_WORKER_BASE_URL,
         cloudFunctionsBaseUrl: String = ""
@@ -1552,20 +1548,20 @@ class EduSangamRepository(
             val cleanedWorkerUrl = paymentWorkerBaseUrl.trim().trimEnd('/').take(400)
                 .ifBlank { EduSangamConstants.DEFAULT_PAYMENT_WORKER_BASE_URL }
             val payload = mapOf(
-                "providerName" to if (cashfreeEnabled) "Cashfree PG" else "UPI & QR Scanner",
+                "providerName" to "Cashfree PG",
                 "merchantName" to merchantName.trim().ifBlank { "EDUSANGAM" }.take(120),
                 "publicKeyId" to "",
                 "orderCreationUrl" to "",
                 "verificationApiUrl" to "",
-                "upiMerchantHandle" to upiMerchantHandle.trim().take(120),
-                "qrImageBase64" to qrImageBase64.trim().take(340_000),
+                "upiMerchantHandle" to "",
+                "qrImageBase64" to "",
                 "paymentInstructions" to paymentInstructions.trim().take(400),
-                "cashfreeEnabled" to cashfreeEnabled,
+                "cashfreeEnabled" to true,
                 "cashfreeEnvironment" to normalizedEnv,
                 "paymentWorkerBaseUrl" to cleanedWorkerUrl,
                 "cloudFunctionsBaseUrl" to cloudFunctionsBaseUrl.trim().trimEnd('/').take(400),
                 "currency" to "INR",
-                "enabled" to enabled,
+                "enabled" to false,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             db.collection("app_config").document(EduSangamConstants.PAYMENT_CONFIG_DOC_ID).set(payload).await()
@@ -1625,83 +1621,6 @@ class EduSangamRepository(
         }
     }
 
-    /**
-     * Initiates a unique PENDING UPI transaction after verifying the user does NOT already own this PDF
-     * (duplicate payment prevention).
-     */
-    suspend fun createPendingTransaction(
-        material: StudyMaterial,
-        subjectName: String,
-        programmeName: String,
-        gatewayProvider: String = "UPI & QR Scanner"
-    ): Result<String> {
-        val currentUser = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in"))
-        val uid = currentUser.uid
-        val email = currentUser.email.orEmpty().ifBlank { "$uid@edusangam.user" }
-
-        return try {
-            // Duplicate purchase prevention check
-            val existingPurchase = db.collection("users").document(uid)
-                .collection("purchases").document(material.id).get().await()
-            val existingPaymentStatus = existingPurchase.getString("paymentStatus")
-            if (existingPurchase.exists() && existingPaymentStatus == "SUCCESS") {
-                return Result.failure(IllegalStateException("DUPLICATE_PURCHASE: You already own this PDF in My Library."))
-            }
-
-            val txnId = "TXN_EDS_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6).uppercase()}"
-            val paymentRef = "PAYREF_${UUID.randomUUID().toString().replace("-", "").take(10).uppercase()}"
-            val payload = mapOf(
-                "userId" to uid,
-                "userEmail" to email.take(200),
-                "productId" to material.effectiveProductId.take(128),
-                "materialId" to material.id,
-                "materialTitle" to material.title.take(200),
-                "subjectName" to subjectName.take(160),
-                "programmeName" to programmeName.take(160),
-                "amountInr" to material.priceInr,
-                "currency" to "INR",
-                "gatewayProvider" to gatewayProvider.ifBlank { "UPI & QR Scanner" }.take(80),
-                "paymentReference" to paymentRef,
-                "status" to "PENDING",
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            db.collection("transactions").document(txnId).set(payload).await()
-            Result.success(txnId)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, "transactions")
-            Result.failure(e)
-        }
-    }
-
-    suspend fun submitPaymentReferenceForVerification(
-        transactionId: String,
-        gatewayReference: String
-    ): Result<Unit> {
-        val cleanTxn = sanitizeId(transactionId)
-        val cleanRef = gatewayReference.trim().take(160)
-        if (cleanRef.length < 6) {
-            return Result.failure(IllegalArgumentException("Please enter your valid UPI UTR / Transaction Reference Number (at least 6 characters)."))
-        }
-        return try {
-            requireUserId()
-            db.collection("transactions").document(cleanTxn).update(
-                mapOf(
-                    "status" to "VERIFICATION_SUBMITTED",
-                    "gatewayReference" to cleanRef,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, "transactions/$cleanTxn")
-            Result.failure(e)
-        }
-    }
 
     suspend fun cancelPendingTransaction(transactionId: String, reason: String): Result<Unit> {
         val cleanTxn = sanitizeId(transactionId)

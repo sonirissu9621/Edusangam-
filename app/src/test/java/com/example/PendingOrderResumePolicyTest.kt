@@ -111,6 +111,37 @@ class PendingOrderResumePolicyTest {
     }
 
     @Test
+    fun legacyManualUpiPendingOrder_withoutCashfreeSession_isNeverResumed() {
+        val now = 1_760_000_000_000L
+        val legacyManualTxn = PaymentTransaction(
+            id = "TXN_EDS_MANUAL_01",
+            materialId = "mat_hist_01",
+            gatewayProvider = "UPI & QR Scanner",
+            paymentSessionId = "",
+            cfEnvironment = "",
+            status = "PENDING",
+            expiresAt = Timestamp(Date(now + 15 * 60 * 1000L))
+        )
+
+        assertNull(
+            PendingOrderResumePolicy.resolveResumableOrder(
+                transactions = listOf(legacyManualTxn),
+                materialId = "mat_hist_01",
+                cashfreeEnabled = true,
+                nowMillis = now
+            )
+        )
+        assertNull(
+            PendingOrderResumePolicy.resolveResumableOrder(
+                transactions = listOf(legacyManualTxn),
+                materialId = "mat_hist_01",
+                cashfreeEnabled = false,
+                nowMillis = now
+            )
+        )
+    }
+
+    @Test
     fun environmentNormalization_rejectsUnknownOrBlankValues() {
         assertEquals("SANDBOX", PendingOrderResumePolicy.normalizeValidEnvironment("sandbox"))
         assertEquals("PRODUCTION", PendingOrderResumePolicy.normalizeValidEnvironment(" PRODUCTION "))

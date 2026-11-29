@@ -285,17 +285,13 @@ fun SuperAdminDashboardScreen(
         )
     }
     if (showGatewayConfigDialog) {
-        AdminUpiPaymentConfigDialog(
+        AdminCashfreePaymentConfigDialog(
             current = gatewayConfig,
             onDismiss = { showGatewayConfigDialog = false },
-            onSave = { merch, upi, qrBase64, instructions, enabled, cfEnabled, cfEnv, workerUrl, cfFunctionsUrl ->
-                adminViewModel.saveUpiPaymentConfig(
+            onSave = { merch, instructions, cfEnv, workerUrl, cfFunctionsUrl ->
+                adminViewModel.saveCashfreePaymentConfig(
                     merchantName = merch,
-                    upiMerchantHandle = upi,
-                    qrImageBase64 = qrBase64,
                     paymentInstructions = instructions,
-                    enabled = enabled,
-                    cashfreeEnabled = cfEnabled,
                     cashfreeEnvironment = cfEnv,
                     paymentWorkerBaseUrl = workerUrl,
                     cloudFunctionsBaseUrl = cfFunctionsUrl
@@ -1261,11 +1257,9 @@ private fun AdminPaymentsTab(
             }
         }
 
-        item(key = "payments_upi_card") {
+        item(key = "payments_cashfree_card") {
             val effectiveWorkerUrl = gatewayConfig.effectivePaymentWorkerUrl
-            val isCashfreeReady = gatewayConfig.cashfreeEnabled && effectiveWorkerUrl.startsWith("https://")
-            val isReady = isCashfreeReady ||
-                (gatewayConfig.enabled && (gatewayConfig.upiMerchantHandle.isNotBlank() || gatewayConfig.qrImageBase64.isNotBlank()))
+            val isCashfreeReady = effectiveWorkerUrl.startsWith("https://")
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
@@ -1280,15 +1274,11 @@ private fun AdminPaymentsTab(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Payment & Cashfree PG Settings", style = MaterialTheme.typography.titleMedium, color = PureWhite)
+                        Text("Cashfree Payment Gateway", style = MaterialTheme.typography.titleMedium, color = PureWhite)
                         StatusPill(
-                            text = when {
-                                isCashfreeReady -> "CASHFREE ${gatewayConfig.effectiveCashfreeEnvironment}"
-                                isReady -> "UPI ACTIVE"
-                                else -> "SETUP NEEDED"
-                            },
-                            containerColor = if (isReady) SuccessContainer else GoldContainerLight,
-                            contentColor = if (isReady) SuccessGreen else NavyDeep
+                            text = if (isCashfreeReady) "CASHFREE ${gatewayConfig.effectiveCashfreeEnvironment}" else "SETUP NEEDED",
+                            containerColor = if (isCashfreeReady) SuccessContainer else GoldContainerLight,
+                            contentColor = if (isCashfreeReady) SuccessGreen else NavyDeep
                         )
                     }
                     Text(
@@ -1303,12 +1293,12 @@ private fun AdminPaymentsTab(
                     )
                     Button(
                         onClick = onConfigureGateway,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).testTag("admin_edit_upi_qr_button"),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).testTag("admin_edit_cashfree_config_button"),
                         colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = NavyDeep)
                     ) {
                         Icon(Icons.Default.Settings, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Configure Cashfree PG & Payment Settings", fontWeight = FontWeight.Bold)
+                        Text("Configure Cashfree PG Settings", fontWeight = FontWeight.Bold)
                     }
                 }
             }

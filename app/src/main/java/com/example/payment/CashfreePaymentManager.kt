@@ -72,9 +72,10 @@ object PendingOrderResumePolicy {
     fun resolveResumableOrder(
         transactions: List<PaymentTransaction>,
         materialId: String,
-        cashfreeEnabled: Boolean,
+        cashfreeEnabled: Boolean = true,
         nowMillis: Long = System.currentTimeMillis()
     ): ResumedOrderCandidate? {
+        if (!cashfreeEnabled) return null
         val pendingMatches = transactions.filter {
             it.materialId == materialId && it.status == "PENDING"
         }
@@ -85,20 +86,13 @@ object PendingOrderResumePolicy {
                 continue
             }
 
-            val hasCashfreeSession = candidate.paymentSessionId.isNotBlank()
-            if (hasCashfreeSession) {
+            if (candidate.paymentSessionId.isNotBlank()) {
                 // Strictly require the order's own persisted cfEnvironment (never guess from Admin config)
                 val persistedEnv = normalizeValidEnvironment(candidate.cfEnvironment) ?: continue
                 return ResumedOrderCandidate(
                     transaction = candidate,
                     isCashfreeOrder = true,
                     resolvedEnvironment = persistedEnv
-                )
-            } else if (!cashfreeEnabled) {
-                return ResumedOrderCandidate(
-                    transaction = candidate,
-                    isCashfreeOrder = false,
-                    resolvedEnvironment = null
                 )
             }
         }

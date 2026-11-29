@@ -143,10 +143,10 @@ class CatalogViewModel(
     }
 
     /**
-     * Initiates a unique individual PDF payment order.
-     * - Restores an existing active PENDING order if the app closed mid-payment.
-     * - Uses Cloudflare Worker Cashfree PG backend when Cashfree automation is configured.
-     * - Otherwise uses live UPI / QR Scanner order tracking if enabled.
+     * Initiates a unique individual PDF Cashfree payment order via the Cloudflare Worker backend.
+     * - Restores an existing active PENDING Cashfree order if the app closed mid-payment.
+     * - Strictly calls Cloudflare Worker `POST /api/payments/create-order` (never falls back to manual UPI/QR).
+     * - Surfaces clear error & retry state if backend order creation fails.
      * - NEVER fabricates or simulates a successful payment client-side!
      */
     fun initiatePdfCheckout(
@@ -167,15 +167,16 @@ class CatalogViewModel(
             }
 
             val cfg = gatewayConfig.value
+            val effectiveWorkerUrl = cfg.effectivePaymentWorkerUrl
 
-            // Restore recent PENDING order if app was closed mid-payment (unless retrying explicitly).
+            // Restore recent PENDING Cashfree order if app was closed mid-payment (unless retrying explicitly).
             // Strictly uses the order's own persisted cfEnvironment (never unrelated Admin config).
             if (!forceNewOrder) {
                 val existingTxns = (myTransactions.value as? UiState.Success)?.data.orEmpty()
                 val resumed = PendingOrderResumePolicy.resolveResumableOrder(
                     transactions = existingTxns,
                     materialId = material.id,
-                    cashfreeEnabled = cfg.cashfreeEnabled
+                    cashfreeEnabled = true
                 )
                 if (resumed != null) {
                     val resumable = resumed.transaction
@@ -188,97 +189,65 @@ class CatalogViewModel(
                             paymentSessionId = resumable.paymentSessionId.ifBlank { null },
                             cfEnvironment = resumed.resolvedEnvironment.orEmpty(),
                             lastStatus = resumable.status,
-                            isCashfreeOrder = resumed.isCashfreeOrder,
-                            message = "Restored your active payment order (${resumable.id}). Checking latest backend status…",
+                            isCashfreeOrder = true,
+                            message = "Restored your active Cashfree payment order (${resumable.id}). Checking latest backend status…",
                             isError = false
                         )
                     }
                     // On app restart/resume, proactively verify if Cashfree already settled the payment
-                    if (resumed.isCashfreeOrder && cfg.effectivePaymentWorkerUrl.startsWith("https://")) {
+                    if (effectiveWorkerUrl.startsWith("https://")) {
                         verifyCashfreePaymentOnBackend(resumable.id)
                     }
                     return@launch
                 }
             }
 
-            // Cashfree PG via Cloudflare Worker (strictly backend-created orders & backend verification)
-            val effectiveWorkerUrl = cfg.effectivePaymentWorkerUrl
-            if (cfg.cashfreeEnabled && effectiveWorkerUrl.startsWith("https://") && commRepository != null) {
-                val cfRes = commRepository.createCashfreeOrder(
-                    paymentWorkerBaseUrl = effectiveWorkerUrl,
-                    materialId = material.id
-                )
-                cfRes.onSuccess { order ->
-                    _checkoutState.update {
-                        it.copy(
-                            isProcessing = false,
-                            activeTransactionId = order.orderId,
-                            paymentReference = order.paymentReference,
-                            cashfreeOrderId = order.cfOrderId.ifBlank { null },
-                            paymentSessionId = order.paymentSessionId,
-                            cfEnvironment = order.cfEnvironment,
-                            lastStatus = "PENDING",
-                            isCashfreeOrder = true,
-                            message = "Cashfree order ${order.orderId} ready (₹${order.amountInr}). Tap Pay Securely via Cashfree below — your PDF unlocks automatically after server-side verification.",
-                            isError = false
-                        )
-                    }
-                    return@launch
-                }.onFailure { err ->
-                    // If manual UPI fallback is NOT configured, surface exact backend error (zero fake success!)
-                    val hasUpiFallback = cfg.enabled && (cfg.upiMerchantHandle.isNotBlank() || cfg.qrImageBase64.isNotBlank())
-                    if (!hasUpiFallback) {
-                        _checkoutState.update {
-                            it.copy(
-                                isProcessing = false,
-                                isError = true,
-                                message = err.localizedMessage ?: "Cashfree payment backend is not active yet."
-                            )
-                        }
-                        return@launch
-                    }
-                }
-            }
-
-            val hasUpiOrQr = cfg.upiMerchantHandle.isNotBlank() || cfg.qrImageBase64.isNotBlank()
-            if (!cfg.enabled || !hasUpiOrQr) {
+            // Cashfree PG via Cloudflare Worker is the ONLY payment flow (no manual UPI QR / UTR fallback)
+            if (!effectiveWorkerUrl.startsWith("https://") || commRepository == null) {
                 _checkoutState.update {
                     it.copy(
                         isProcessing = false,
+                        activeTransactionId = null,
+                        paymentSessionId = null,
+                        isCashfreeOrder = false,
                         isError = true,
-                        message = "Payment checkout is not activated yet. Configure Cashfree Cloudflare Worker or UPI ID / QR in Super Admin Settings."
+                        message = "Cashfree payment service is temporarily unavailable. Please try again in a moment."
                     )
                 }
                 return@launch
             }
 
-            val orderResult = repository.createPendingTransaction(
-                material = material,
-                subjectName = subjectName,
-                programmeName = programmeName,
-                gatewayProvider = "UPI & QR Scanner"
+            val cfRes = commRepository.createCashfreeOrder(
+                paymentWorkerBaseUrl = effectiveWorkerUrl,
+                materialId = material.id
             )
-            orderResult.onFailure { e ->
+            cfRes.onSuccess { order ->
                 _checkoutState.update {
                     it.copy(
                         isProcessing = false,
-                        isError = true,
-                        message = e.localizedMessage ?: "Unable to create UPI payment order."
+                        activeTransactionId = order.orderId,
+                        paymentReference = order.paymentReference,
+                        cashfreeOrderId = order.cfOrderId.ifBlank { null },
+                        paymentSessionId = order.paymentSessionId,
+                        cfEnvironment = order.cfEnvironment,
+                        lastStatus = "PENDING",
+                        isCashfreeOrder = true,
+                        message = "Cashfree order ${order.orderId} ready (₹${order.amountInr}). Tap Pay Now via Cashfree below — your PDF unlocks automatically after server-side verification.",
+                        isError = false
                     )
                 }
-                return@launch
-            }
-            val txnId = orderResult.getOrThrow()
-
-            _checkoutState.update {
-                it.copy(
-                    isProcessing = false,
-                    activeTransactionId = txnId,
-                    lastStatus = "PENDING",
-                    isCashfreeOrder = false,
-                    message = "Order $txnId generated. Scan the QR code or tap Pay via UPI App, then submit your 12-digit UTR number below.",
-                    isError = false
-                )
+            }.onFailure { err ->
+                _checkoutState.update {
+                    it.copy(
+                        isProcessing = false,
+                        activeTransactionId = null,
+                        paymentSessionId = null,
+                        isCashfreeOrder = false,
+                        isError = true,
+                        message = err.localizedMessage?.takeIf { msg -> msg.isNotBlank() }
+                            ?: "Unable to create Cashfree payment session right now. Please check your internet connection and tap Retry."
+                    )
+                }
             }
         }
     }
@@ -367,42 +336,6 @@ class CatalogViewModel(
         }
     }
 
-    /**
-     * Submits the student's 12-digit UPI UTR / Reference Number to Firestore for verification.
-     * Never marks VERIFIED client-side!
-     */
-    fun submitPaymentReferenceForVerification(
-        transactionId: String,
-        materialId: String,
-        gatewayReference: String,
-        onNavigateToStatus: (String) -> Unit
-    ) {
-        viewModelScope.launch {
-            _checkoutState.update { it.copy(isProcessing = true, message = null, isError = false) }
-            val submitRes = repository.submitPaymentReferenceForVerification(transactionId, gatewayReference)
-            submitRes.onFailure { e ->
-                _checkoutState.update {
-                    it.copy(
-                        isProcessing = false,
-                        isError = true,
-                        message = e.localizedMessage ?: "Please enter a valid UPI UTR reference number."
-                    )
-                }
-                return@launch
-            }
-
-            _checkoutState.update {
-                it.copy(
-                    isProcessing = false,
-                    activeTransactionId = transactionId,
-                    lastStatus = "VERIFICATION_SUBMITTED",
-                    message = "UPI UTR reference submitted! Your PDF will unlock automatically in My Library once your UPI payment is verified.",
-                    isError = false
-                )
-            }
-            onNavigateToStatus(transactionId)
-        }
-    }
 
     /**
      * Loads an authorized PDF from the backend private vault into an ephemeral app-private cache file.

@@ -3,13 +3,8 @@ package com.example.ui.screens
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import com.example.data.UpiQrManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -815,90 +810,42 @@ fun AdminEditPdfMetadataDialog(
 }
 
 @Composable
-fun AdminUpiPaymentConfigDialog(
+fun AdminCashfreePaymentConfigDialog(
     current: PaymentGatewayConfig,
     onDismiss: () -> Unit,
     onSave: (
         merchantName: String,
-        upiHandle: String,
-        qrImageBase64: String,
         instructions: String,
-        enabled: Boolean,
-        cashfreeEnabled: Boolean,
         cashfreeEnvironment: String,
         paymentWorkerBaseUrl: String,
         cloudFunctionsBaseUrl: String
     ) -> Unit
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-
     var merchant by remember { mutableStateOf(current.merchantName.ifBlank { "EDUSANGAM" }) }
-    var upiHandle by remember { mutableStateOf(current.upiMerchantHandle) }
-    var qrBase64 by remember { mutableStateOf(current.qrImageBase64) }
     var instructions by remember {
         mutableStateOf(
             current.paymentInstructions.ifBlank {
-                "Complete your payment securely via Cashfree Payment Gateway. Your PDF unlocks automatically after backend verification."
+                "Complete your payment securely via Cashfree Hosted Checkout (UPI, Cards, NetBanking, Wallets). Your PDF unlocks automatically after backend verification."
             }
         )
     }
-    var enabled by remember { mutableStateOf(current.enabled) }
-    var cashfreeEnabled by remember { mutableStateOf(current.cashfreeEnabled) }
     var cashfreeEnvironment by remember {
         mutableStateOf(current.effectiveCashfreeEnvironment)
     }
     var paymentWorkerBaseUrl by remember { mutableStateOf(current.effectivePaymentWorkerUrl) }
     var cloudFunctionsBaseUrl by remember { mutableStateOf(current.cloudFunctionsBaseUrl) }
-    var processingQr by remember { mutableStateOf(false) }
-    var qrError by remember { mutableStateOf<String?>(null) }
-
-    val qrPreviewBitmap = remember(qrBase64) {
-        UpiQrManager.decodeBase64ToBitmap(qrBase64)
-    }
-
-    // Zero-permission Android Photo Picker (100% Google Play Policy compliant)
-    val qrPhotoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            processingQr = true
-            qrError = null
-            UpiQrManager.encodeQrImageFromUri(context, uri)
-                .onSuccess { encoded ->
-                    qrBase64 = encoded
-                    processingQr = false
-                }
-                .onFailure { err ->
-                    qrError = err.localizedMessage ?: "Unable to process QR image."
-                    processingQr = false
-                }
-        }
-    }
 
     val hasValidWorkerUrl = paymentWorkerBaseUrl.trim().startsWith("https://")
-    val canSave = !processingQr &&
-        (!enabled || upiHandle.trim().contains("@") || qrBase64.isNotBlank()) &&
-        (!cashfreeEnabled || hasValidWorkerUrl)
+    val canSave = hasValidWorkerUrl && merchant.trim().isNotBlank()
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Payment & Cashfree PG Setup") },
+        title = { Text("Cashfree Payment Gateway Setup") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Surface(color = GoldContainerLight, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        "Configure automated Cashfree Payment Gateway via Cloudflare Worker (recommended, server-verified) below, or enter your official UPI ID / QR scanner photo for manual admin-verified UPI payments.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NavyDeep,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
-
                 Surface(color = SuccessContainer.copy(alpha = 0.55f), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
@@ -907,11 +854,10 @@ fun AdminUpiPaymentConfigDialog(
                             color = NavyDeep
                         )
                         Text(
-                            text = "Keep CASHFREE_APP_ID & CASHFREE_SECRET_KEY ONLY inside Cloudflare Worker Secrets (`wrangler secret put`) — never enter credentials in this app.\n\nCashfree Dashboard Webhook URL:\n${paymentWorkerBaseUrl.trim().trimEnd('/').ifBlank { com.example.model.EduSangamConstants.DEFAULT_PAYMENT_WORKER_BASE_URL }}/api/payments/webhook\nRequired Events:\n• PAYMENT_SUCCESS_WEBHOOK\n• PAYMENT_FAILED_WEBHOOK\n• PAYMENT_USER_DROPPED_WEBHOOK",
+                            text = "Cashfree Hosted Web Checkout is the sole payment flow. Keep CASHFREE_APP_ID & CASHFREE_SECRET_KEY ONLY inside Cloudflare Worker Secrets (`wrangler secret put`) — never enter credentials in this app.\n\nCashfree Dashboard Webhook URL:\n${paymentWorkerBaseUrl.trim().trimEnd('/').ifBlank { com.example.model.EduSangamConstants.DEFAULT_PAYMENT_WORKER_BASE_URL }}/api/payments/webhook\nRequired Events:\n• PAYMENT_SUCCESS_WEBHOOK\n• PAYMENT_FAILED_WEBHOOK\n• PAYMENT_USER_DROPPED_WEBHOOK",
                             style = MaterialTheme.typography.bodySmall,
                             color = NavyDeep
                         )
-                        SwitchRow("Enable Cashfree Payment Gateway", cashfreeEnabled) { cashfreeEnabled = it }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(
                                 selected = cashfreeEnvironment == "SANDBOX",
@@ -927,7 +873,7 @@ fun AdminUpiPaymentConfigDialog(
                         OutlinedTextField(
                             value = paymentWorkerBaseUrl,
                             onValueChange = { paymentWorkerBaseUrl = it },
-                            label = { Text("Cloudflare Worker Payment Base URL") },
+                            label = { Text("Cloudflare Worker Payment Base URL *") },
                             placeholder = { Text(com.example.model.EduSangamConstants.DEFAULT_PAYMENT_WORKER_BASE_URL) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().testTag("admin_payment_worker_url_input")
@@ -935,9 +881,9 @@ fun AdminUpiPaymentConfigDialog(
                     }
                 }
 
-                if (cashfreeEnabled && !hasValidWorkerUrl) {
+                if (!hasValidWorkerUrl) {
                     Text(
-                        text = "Enter your deployed HTTPS Cloudflare Worker Base URL (starting with https://) before enabling Cashfree Payment Gateway.",
+                        text = "Enter your deployed HTTPS Cloudflare Worker Base URL (starting with https://).",
                         style = MaterialTheme.typography.bodySmall,
                         color = ErrorCrimson
                     )
@@ -955,93 +901,19 @@ fun AdminUpiPaymentConfigDialog(
                 OutlinedTextField(
                     value = merchant,
                     onValueChange = { merchant = it },
-                    label = { Text("Payee / Brand Name *") },
+                    label = { Text("Merchant / Brand Name *") },
                     placeholder = { Text("e.g., EDUSANGAM") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 OutlinedTextField(
-                    value = upiHandle,
-                    onValueChange = { upiHandle = it },
-                    label = { Text("Manual Fallback UPI ID (Optional)") },
-                    placeholder = { Text("e.g., rishabhsoni@okaxis or edusangam@ybl") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("admin_upi_id_input")
-                )
-
-                // Upload Official Merchant QR Scanner Photo via zero-permission Photo Picker
-                OutlinedButton(
-                    onClick = {
-                        qrPhotoPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    enabled = !processingQr,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("admin_pick_qr_photo_button")
-                ) {
-                    if (processingQr) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Processing QR Photo…")
-                    } else {
-                        Icon(Icons.Default.UploadFile, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (qrBase64.isBlank()) "Upload Fallback QR Image (Optional)" else "Change Fallback QR Image")
-                    }
-                }
-
-                if (qrError != null) {
-                    Surface(color = ErrorContainerLight, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Text(qrError!!, style = MaterialTheme.typography.bodySmall, color = ErrorCrimson, modifier = Modifier.padding(8.dp))
-                    }
-                }
-
-                if (qrPreviewBitmap != null) {
-                    Surface(
-                        color = PureWhite,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.5f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Image(
-                                bitmap = qrPreviewBitmap.asImageBitmap(),
-                                contentDescription = "Uploaded Merchant QR Scanner Preview",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.size(150.dp)
-                            )
-                            TextButton(onClick = { qrBase64 = "" }) {
-                                Text("Remove Uploaded QR Image", color = ErrorCrimson)
-                            }
-                        }
-                    }
-                }
-
-                OutlinedTextField(
                     value = instructions,
                     onValueChange = { instructions = it },
-                    label = { Text("Student Payment Instructions") },
+                    label = { Text("Student Checkout Instructions") },
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
-
-                SwitchRow("Activate Manual UPI & QR Fallback", enabled) { enabled = it }
-
-                if (enabled && !upiHandle.trim().contains("@") && qrBase64.isBlank()) {
-                    Text(
-                        text = "Enter a valid UPI ID (with @) or upload a QR scanner photo to activate manual UPI fallback.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ErrorCrimson
-                    )
-                }
             }
         },
         confirmButton = {
@@ -1049,11 +921,7 @@ fun AdminUpiPaymentConfigDialog(
                 onClick = {
                     onSave(
                         merchant,
-                        upiHandle,
-                        qrBase64,
                         instructions,
-                        enabled,
-                        cashfreeEnabled,
                         cashfreeEnvironment,
                         paymentWorkerBaseUrl,
                         cloudFunctionsBaseUrl
@@ -1061,7 +929,7 @@ fun AdminUpiPaymentConfigDialog(
                 },
                 enabled = canSave,
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
-            ) { Text("Save Payment Settings") }
+            ) { Text("Save Cashfree Settings") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
@@ -1088,7 +956,7 @@ fun AdminSupportContactDialog(
     var note by remember {
         mutableStateOf(
             current.supportNote.ifBlank {
-                "For payment verification queries, share your Transaction ID and 12-digit UTR number."
+                "For payment verification queries, share your Cashfree Order / Transaction ID."
             }
         )
     }

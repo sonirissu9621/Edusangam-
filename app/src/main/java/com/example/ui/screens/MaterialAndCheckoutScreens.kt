@@ -1,10 +1,6 @@
 package com.example.ui.screens
 
-import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,18 +19,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PhonelinkLock
-import androidx.compose.material.icons.filled.QrCode2
-import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -43,35 +35,23 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.example.data.UpiQrManager
 import com.example.model.PaymentGatewayConfig
 import com.example.model.PaymentTransaction
 import com.example.model.StudyMaterial
@@ -231,7 +211,7 @@ fun PremiumPdfDetailsScreen(
                         LicenseBullet(Icons.Default.MenuBook, "Tap below to open and read cleanly inside EDUSANGAM.")
                     } else {
                         LicenseBullet(Icons.Default.Lock, "Individual PDF purchase: Buying this PDF unlocks ONLY this specific study material.")
-                        LicenseBullet(Icons.Default.QrCodeScanner, "Secure Cashfree Payment Gateway checkout (UPI, QR, and supported payment methods) verified on the backend.")
+                        LicenseBullet(Icons.Default.ShoppingCart, "Secure Cashfree Hosted Checkout (UPI, Cards, NetBanking, Wallets) verified on the backend.")
                         LicenseBullet(Icons.Default.Security, "Secure in-app reader only: Stored in private backend vault with no public URL or download/print export.")
                         LicenseBullet(Icons.Default.VerifiedUser, "User-specific visible watermark applied dynamically to every page.")
                         LicenseBullet(Icons.Default.PhonelinkLock, "Bound to your single registered Android device.")
@@ -301,8 +281,8 @@ private fun LicenseBullet(icon: androidx.compose.ui.graphics.vector.ImageVector,
 }
 
 /**
- * Screen 13: Buy Now / Individual PDF Checkout Screen — Cashfree PG (Cloudflare Worker verified)
- * with optional manual UPI/QR fallback. Never simulates fake payment success!
+ * Screen 13: Buy Now / Individual PDF Checkout Screen — Cashfree PG Hosted Web Checkout
+ * (strictly backend-created orders & server-side verification; zero manual UPI/UTR fallback).
  */
 @Composable
 fun CheckoutScreen(
@@ -317,61 +297,28 @@ fun CheckoutScreen(
     onRetryOrder: () -> Unit = onCreateOrder,
     onVerifyCashfreeOrder: (orderId: String) -> Unit = {},
     onCashfreeLaunchError: (orderId: String, message: String) -> Unit = { _, _ -> },
-    onSubmitReference: (transactionId: String, reference: String) -> Unit,
     onOpenPdfReader: (String) -> Unit = {},
     onOpenLibrary: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
-    var utrInput by remember { mutableStateOf("") }
-    var copiedUpi by remember { mutableStateOf(false) }
-    var upiLaunchFeedback by remember { mutableStateOf<String?>(null) }
+    val isCashfreeReady = gatewayConfig.effectivePaymentWorkerUrl.startsWith("https://")
 
-    val hasUpiId = gatewayConfig.upiMerchantHandle.isNotBlank()
-    val hasCustomQr = gatewayConfig.qrImageBase64.isNotBlank()
-    val isCashfreeActive = gatewayConfig.cashfreeEnabled && gatewayConfig.effectivePaymentWorkerUrl.startsWith("https://")
-    val isCheckoutReady = isCashfreeActive || (gatewayConfig.enabled && (hasUpiId || hasCustomQr))
-
-    // Default to Exact-Amount Dynamic UPI QR whenever UPI ID is set so exact ₹ price auto-fills on scan!
-    var preferCustomQr by remember(hasCustomQr, hasUpiId) {
-        mutableStateOf(!hasUpiId && hasCustomQr)
-    }
-
-    val customQrBitmap = remember(gatewayConfig.qrImageBase64) {
-        UpiQrManager.decodeBase64ToBitmap(gatewayConfig.qrImageBase64)
-    }
-
-    // Auto-create or restore pending order immediately when checkout opens
-    LaunchedEffect(material?.id, isCheckoutReady, alreadyOwned) {
-        if (material != null && isCheckoutReady && !alreadyOwned &&
-            checkoutState.activeTransactionId == null && !checkoutState.isProcessing
+    // Auto-create or restore pending Cashfree order once when checkout opens
+    LaunchedEffect(material?.id, isCashfreeReady, alreadyOwned) {
+        if (material != null && isCashfreeReady && !alreadyOwned &&
+            checkoutState.activeTransactionId == null &&
+            !checkoutState.isProcessing &&
+            !checkoutState.isError
         ) {
             onCreateOrder()
-        }
-    }
-
-    // Launch UPI app via ActivityResult so any returned ApprovalRefNo/UTR is auto-filled in the UTR box!
-    val upiAppLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val rawResponse = result.data?.getStringExtra("response")
-            ?: result.data?.getStringExtra("Status")
-        val parsed = UpiQrManager.parseUpiActivityResponse(rawResponse)
-        if (!parsed.utrOrRef.isNullOrBlank() && utrInput.isBlank()) {
-            utrInput = parsed.utrOrRef
-            upiLaunchFeedback = "UPI Ref/UTR detected (${parsed.utrOrRef}). Please tap 'Submit UTR for Verification' below."
-        } else if (parsed.status == "SUCCESS") {
-            upiLaunchFeedback = "Payment completed! Please paste your 12-digit UTR number from your UPI receipt below and tap Submit."
-        } else {
-            upiLaunchFeedback = "Returned from UPI app. If you completed the ₹${material?.priceInr ?: 0} payment, enter your 12-digit UTR number below."
         }
     }
 
     Scaffold(
         topBar = {
             EduTopAppBar(
-                title = if (isCashfreeActive) "Cashfree Checkout" else "UPI & QR Checkout",
+                title = "Cashfree Checkout",
                 subtitle = "Individual PDF Purchase",
                 onBack = onBack
             )
@@ -409,7 +356,7 @@ fun CheckoutScreen(
                     ) {
                         Text("Order Summary", style = MaterialTheme.typography.titleMedium)
                         StatusPill(
-                            text = if (isCashfreeActive) "CASHFREE PG" else "UPI / QR",
+                            text = "CASHFREE PG",
                             containerColor = GoldContainerLight,
                             contentColor = NavyDeep,
                             icon = Icons.Default.Security
@@ -523,7 +470,7 @@ fun CheckoutScreen(
                 return@Column
             }
 
-            // Accepted Payment Mode Banner
+            // Cashfree Payment Gateway Banner
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -535,26 +482,18 @@ fun CheckoutScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(
-                            if (isCashfreeActive) Icons.Default.VerifiedUser else Icons.Default.QrCodeScanner,
+                            Icons.Default.VerifiedUser,
                             contentDescription = null,
                             tint = GoldDark
                         )
                         Text(
-                            if (isCashfreeActive) "Cashfree Secure Payment Gateway" else "UPI & QR Scanner Payment",
+                            "Cashfree Secure Payment Gateway",
                             style = MaterialTheme.typography.titleSmall
                         )
                     }
                     Text(
-                        text = if (isCheckoutReady) {
-                            gatewayConfig.paymentInstructions.ifBlank {
-                                if (isCashfreeActive) {
-                                    "Pay securely through Cashfree Checkout (UPI, QR, Cards, NetBanking). Your PDF unlocks automatically once verified on the backend."
-                                } else {
-                                    "Scan the official QR code or pay via any UPI app (GPay, PhonePe, Paytm, BHIM), then submit your 12-digit UTR number below."
-                                }
-                            }
-                        } else {
-                            "Payment checkout has not been activated yet by the EDUSANGAM Super Admin. Please check back shortly."
+                        text = gatewayConfig.paymentInstructions.ifBlank {
+                            "Pay securely through Cashfree Hosted Checkout (UPI, Cards, NetBanking, Wallets). Your PDF unlocks automatically once verified on the backend."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -566,11 +505,7 @@ fun CheckoutScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = if (isCashfreeActive) {
-                                "Backend-Verified Unlock: Orders are created & verified strictly on EduSangam's Cloudflare Worker + Cashfree PG server (${gatewayConfig.effectiveCashfreeEnvironment})."
-                            } else {
-                                "Supported Apps: GPay • PhonePe • Paytm • BHIM • Any UPI App"
-                            },
+                            text = "Backend-Verified Unlock: Orders are created & verified strictly on EduSangam's Cloudflare Worker + Cashfree PG server (${gatewayConfig.effectiveCashfreeEnvironment}).",
                             style = MaterialTheme.typography.labelSmall,
                             color = RoyalBlueDeep,
                             modifier = Modifier.padding(10.dp)
@@ -594,11 +529,11 @@ fun CheckoutScreen(
                 }
             }
 
-            // Step 1: Create Unique Order ID
+            // Step 1: Create Cashfree Order (or Retry on backend error — zero manual fallback!)
             if (checkoutState.activeTransactionId == null) {
                 Button(
-                    onClick = onCreateOrder,
-                    enabled = !checkoutState.isProcessing && isCheckoutReady,
+                    onClick = if (checkoutState.isError) onRetryOrder else onCreateOrder,
+                    enabled = !checkoutState.isProcessing && isCashfreeReady,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 54.dp)
@@ -608,20 +543,26 @@ fun CheckoutScreen(
                 ) {
                     if (checkoutState.isProcessing) {
                         CircularProgressIndicator(modifier = Modifier.size(20.dp), color = PureWhite, strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Creating Cashfree Payment Session…", fontWeight = FontWeight.Bold)
                     } else {
-                        Icon(if (isCashfreeActive) Icons.Default.ShoppingCart else Icons.Default.QrCode2, contentDescription = null)
+                        Icon(
+                            if (checkoutState.isError) Icons.Default.Refresh else Icons.Default.ShoppingCart,
+                            contentDescription = null
+                        )
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = when {
-                                !isCheckoutReady -> "Payment Gateway Not Configured Yet"
-                                isCashfreeActive -> "Create Cashfree Order • ₹${material.priceInr}"
-                                else -> "Proceed to UPI / QR Scanner • ₹${material.priceInr}"
+                                !isCashfreeReady -> "Cashfree Payment Service Unavailable"
+                                checkoutState.isError -> "Retry Cashfree Payment • ₹${material.priceInr}"
+                                else -> "Create Cashfree Order • ₹${material.priceInr}"
                             },
                             fontWeight = FontWeight.Bold
                         )
                     }
                 }
-            } else if (checkoutState.isCashfreeOrder) {
+            } else {
+                // Step 2: Launch Cashfree Hosted Web Checkout & Server Verification
                 val orderId = checkoutState.activeTransactionId
                 val sessionId = checkoutState.paymentSessionId ?: activeTransaction?.paymentSessionId.orEmpty()
                 val cfEnv = checkoutState.cfEnvironment.ifBlank { activeTransaction?.cfEnvironment.orEmpty() }
@@ -637,7 +578,7 @@ fun CheckoutScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         StatusPill(
-                            text = if (checkoutState.isVerifyingBackend) "VERIFYING ON SERVER…" else "CASHFREE PG • $cfEnv",
+                            text = if (checkoutState.isVerifyingBackend) "VERIFYING ON SERVER…" else "CASHFREE PG • ${cfEnv.ifBlank { gatewayConfig.effectiveCashfreeEnvironment }}",
                             containerColor = WarningContainer,
                             contentColor = WarningAmber
                         )
@@ -725,289 +666,6 @@ fun CheckoutScreen(
                         }
                     }
                 }
-            } else {
-                // Step 2: Live UPI QR Scanner + Direct UPI App Pay + 12-Digit UTR Submission
-                val txnId = checkoutState.activeTransactionId
-                val upiPaymentUri = remember(gatewayConfig.upiMerchantHandle, gatewayConfig.merchantName, material.priceInr, txnId) {
-                    if (hasUpiId) {
-                        UpiQrManager.buildUpiPaymentUri(
-                            upiId = gatewayConfig.upiMerchantHandle,
-                            merchantName = gatewayConfig.merchantName,
-                            amountInr = material.priceInr,
-                            transactionId = txnId,
-                            note = "EDUSANGAM ${material.title}"
-                        )
-                    } else null
-                }
-                val dynamicQrBitmap = remember(upiPaymentUri) {
-                    upiPaymentUri?.let { UpiQrManager.generateQrBitmap(it.toString(), sizePx = 600) }
-                }
-
-                // QR Scanner Card
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = PureWhite),
-                    border = BorderStroke(1.5.dp, GoldPrimary)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            text = "Step 1: Scan QR or Pay via UPI",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = NavyDeep,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Order ID: $txnId",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = GoldDark
-                        )
-
-                        // If Admin provided both Custom QR photo AND UPI ID, allow switching between them
-                        if (hasCustomQr && hasUpiId) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                FilterChip(
-                                    selected = preferCustomQr,
-                                    onClick = { preferCustomQr = true },
-                                    label = { Text("Merchant QR") }
-                                )
-                                FilterChip(
-                                    selected = !preferCustomQr,
-                                    onClick = { preferCustomQr = false },
-                                    label = { Text("Exact ₹${material.priceInr} QR") }
-                                )
-                            }
-                        }
-
-                        val activeQrBitmap = if (preferCustomQr && customQrBitmap != null) customQrBitmap else (dynamicQrBitmap ?: customQrBitmap)
-                        if (activeQrBitmap != null) {
-                            Surface(
-                                color = PureWhite,
-                                shape = RoundedCornerShape(16.dp),
-                                border = BorderStroke(2.dp, NavyDeep.copy(alpha = 0.15f)),
-                                shadowElevation = 2.dp
-                            ) {
-                                Image(
-                                    bitmap = activeQrBitmap.asImageBitmap(),
-                                    contentDescription = "Official EDUSANGAM UPI QR Scanner Code",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .size(230.dp)
-                                        .padding(10.dp)
-                                        .testTag("upi_qr_code_image")
-                                )
-                            }
-                            Text(
-                                text = "Payee: ${gatewayConfig.merchantName} • Amount: ₹${material.priceInr}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = NavyDeep,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-
-                        // Official UPI ID with One-Tap Copy
-                        if (hasUpiId) {
-                            Surface(
-                                color = GoldContainerLight,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("Official UPI ID", style = MaterialTheme.typography.labelSmall, color = GoldDark)
-                                        Text(
-                                            text = gatewayConfig.upiMerchantHandle,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = NavyDeep,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            clipboard.setText(AnnotatedString(gatewayConfig.upiMerchantHandle))
-                                            copiedUpi = true
-                                        },
-                                        modifier = Modifier.testTag("copy_upi_id_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = if (copiedUpi) Icons.Default.CheckCircle else Icons.Default.ContentCopy,
-                                            contentDescription = "Copy Official UPI ID",
-                                            tint = if (copiedUpi) SuccessGreen else NavyDeep
-                                        )
-                                    }
-                                }
-                            }
-                            if (copiedUpi) {
-                                Text("UPI ID copied to clipboard!", style = MaterialTheme.typography.labelSmall, color = SuccessGreen)
-                            }
-                        }
-
-                        // One-Tap Open Installed UPI App with EXACT ₹ Price Pre-Filled
-                        if (upiPaymentUri != null) {
-                            val launchUpi: (String?) -> Unit = { targetPkg ->
-                                val baseIntent = Intent(Intent.ACTION_VIEW, upiPaymentUri)
-                                if (targetPkg != null) {
-                                    baseIntent.setPackage(targetPkg)
-                                    val launchedDirect = runCatching {
-                                        upiAppLauncher.launch(baseIntent)
-                                        true
-                                    }.getOrDefault(false)
-                                    if (!launchedDirect) {
-                                        val chooser = Intent.createChooser(
-                                            Intent(Intent.ACTION_VIEW, upiPaymentUri),
-                                            "Pay ₹${material.priceInr} with UPI App"
-                                        )
-                                        runCatching {
-                                            upiAppLauncher.launch(chooser)
-                                            upiLaunchFeedback = "Selected app not found; opened available UPI apps with ₹${material.priceInr} pre-filled."
-                                        }.onFailure {
-                                            upiLaunchFeedback = "No UPI app found on this phone. Please scan the QR code above or pay ₹${material.priceInr} to ${gatewayConfig.upiMerchantHandle}."
-                                        }
-                                    } else {
-                                        upiLaunchFeedback = "Opened UPI app with ₹${material.priceInr} pre-filled. After paying, submit your 12-digit UTR below."
-                                    }
-                                } else {
-                                    val chooser = Intent.createChooser(baseIntent, "Pay ₹${material.priceInr} with UPI App")
-                                    runCatching {
-                                        upiAppLauncher.launch(chooser)
-                                        upiLaunchFeedback = "Opened UPI app with ₹${material.priceInr} pre-filled. After paying, submit your 12-digit UTR below."
-                                    }.onFailure {
-                                        upiLaunchFeedback = "No UPI app found on this device. Please scan the QR code above or pay ₹${material.priceInr} to ${gatewayConfig.upiMerchantHandle}."
-                                    }
-                                }
-                            }
-
-                            Button(
-                                onClick = { launchUpi(null) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 52.dp)
-                                    .testTag("launch_upi_app_button"),
-                                colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = NavyDeep),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(Icons.Default.AccountBalanceWallet, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Pay Exact ₹${material.priceInr} via Any UPI App", fontWeight = FontWeight.Bold)
-                            }
-
-                            // Quick 1-Tap Direct UPI App Buttons (Exact ₹ Pre-Filled)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = { launchUpi("com.phonepe.app") },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) { Text("PhonePe", style = MaterialTheme.typography.labelMedium) }
-                                OutlinedButton(
-                                    onClick = { launchUpi("com.google.android.apps.nbu.paisa.user") },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) { Text("GPay", style = MaterialTheme.typography.labelMedium) }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = { launchUpi("net.one97.paytm") },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) { Text("Paytm", style = MaterialTheme.typography.labelMedium) }
-                                OutlinedButton(
-                                    onClick = { launchUpi("in.org.npci.upiapp") },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) { Text("BHIM", style = MaterialTheme.typography.labelMedium) }
-                            }
-                        }
-
-                        if (!upiLaunchFeedback.isNullOrBlank()) {
-                            Text(
-                                text = upiLaunchFeedback!!,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = NavyPrimary,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
-                }
-
-                // Step 3: Submit 12-Digit UPI UTR Reference for Verification
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.5.dp, RoyalBluePrimary)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text("Step 2: Submit 12-Digit UPI UTR Number (Required)", style = MaterialTheme.typography.titleMedium, color = NavyDeep, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = "After paying ₹${material.priceInr}, copy the 12-digit UTR / UPI Transaction ID from your GPay, PhonePe, Paytm, or BHIM receipt and paste it below so Admin can verify & unlock your PDF.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        OutlinedTextField(
-                            value = utrInput,
-                            onValueChange = { utrInput = it },
-                            label = { Text("12-Digit UPI UTR / Reference Number *") },
-                            placeholder = { Text("e.g., 432189765432") },
-                            singleLine = true,
-                            trailingIcon = {
-                                IconButton(
-                                    onClick = {
-                                        val pasted = clipboard.getText()?.text?.trim().orEmpty()
-                                        if (pasted.isNotBlank()) utrInput = pasted
-                                    }
-                                ) {
-                                    Icon(Icons.Default.ContentPaste, contentDescription = "Paste UTR from clipboard", tint = RoyalBluePrimary)
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("payment_reference_input")
-                        )
-                        Button(
-                            onClick = { onSubmitReference(txnId, utrInput) },
-                            enabled = !checkoutState.isProcessing && utrInput.trim().length >= 6,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 50.dp)
-                                .testTag("submit_payment_verification_button"),
-                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
-                        ) {
-                            if (checkoutState.isProcessing) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = PureWhite, strokeWidth = 2.dp)
-                            } else {
-                                Text("I Have Paid ₹${material.priceInr} • Submit UTR")
-                            }
-                        }
-                        Text(
-                            text = "Security Policy: Your PDF unlocks immediately in My Library once your UPI UTR is verified by EDUSANGAM Admin.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
             }
         }
     }
@@ -1021,9 +679,8 @@ fun PaymentStatusScreen(
     transactionId: String,
     transaction: PaymentTransaction?,
     isPurchaseUnlocked: Boolean = false,
-    isSubmittingUtr: Boolean = false,
-    utrErrorMessage: String? = null,
-    onSubmitPendingUtr: ((String) -> Unit)? = null,
+    isVerifyingStatus: Boolean = false,
+    statusErrorMessage: String? = null,
     onVerifyCashfreeStatus: ((orderId: String) -> Unit)? = null,
     onRetryPayment: ((materialId: String) -> Unit)? = null,
     onOpenPdfReader: (materialId: String) -> Unit,
@@ -1031,8 +688,6 @@ fun PaymentStatusScreen(
     onOpenPaymentHistory: () -> Unit,
     onBack: () -> Unit
 ) {
-    val clipboard = LocalClipboardManager.current
-    var pendingUtrInput by remember(transactionId) { mutableStateOf("") }
     val status = transaction?.status ?: "PENDING"
     val isCashfreeTxn = transaction?.cashfreeOrderId?.isNotBlank() == true ||
         transaction?.paymentSessionId?.isNotBlank() == true ||
@@ -1075,19 +730,15 @@ fun PaymentStatusScreen(
             Icons.Default.HourglassTop,
             WarningContainer,
             WarningAmber,
-            if (isCashfreeTxn) "Awaiting Backend Cashfree Confirmation" else "Submit Your 12-Digit UPI UTR",
-            if (isCashfreeTxn) {
-                "Order $transactionId is waiting for server-side Cashfree verification. Once confirmed, your PDF unlocks automatically."
-            } else {
-                "Order $transactionId is waiting for your 12-digit UPI UTR / Reference Number. Submit it below so Admin can verify your payment and unlock the PDF."
-            }
+            "Awaiting Backend Cashfree Confirmation",
+            "Order $transactionId is waiting for server-side Cashfree verification. Once confirmed, your PDF unlocks automatically."
         )
         else -> StatusVisuals(
             Icons.Default.HourglassTop,
             WarningContainer,
             WarningAmber,
             "Awaiting Payment Verification",
-            "Your payment reference has been recorded under $transactionId. Once verified, this PDF unlocks automatically in My Library."
+            "Your payment record $transactionId is under verification. Once confirmed on the backend, this PDF unlocks automatically in My Library."
         )
     }
 
@@ -1126,62 +777,34 @@ fun PaymentStatusScreen(
                 textAlign = TextAlign.Center
             )
 
-            if (status == "PENDING" && isCashfreeTxn && onVerifyCashfreeStatus != null) {
-                Button(
-                    onClick = { onVerifyCashfreeStatus(transactionId) },
-                    enabled = !isSubmittingUtr,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("status_verify_cashfree_button"),
-                    colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
+            if (!statusErrorMessage.isNullOrBlank()) {
+                Surface(
+                    color = ErrorContainerLight,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Refresh / Verify Cashfree Status")
+                    Text(
+                        text = statusErrorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ErrorCrimson,
+                        modifier = Modifier.padding(12.dp)
+                    )
                 }
             }
 
-            // Allow submitting UTR directly here ONLY for manual UPI orders (never for Cashfree PG orders!)
-            if (status == "PENDING" && !isCashfreeTxn && onSubmitPendingUtr != null) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.5.dp, RoyalBluePrimary)
+            if (status == "PENDING" && isCashfreeTxn && onVerifyCashfreeStatus != null) {
+                Button(
+                    onClick = { onVerifyCashfreeStatus(transactionId) },
+                    enabled = !isVerifyingStatus,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("status_verify_cashfree_button"),
+                    colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text("Enter Your 12-Digit UPI UTR Number", style = MaterialTheme.typography.titleSmall, color = NavyDeep, fontWeight = FontWeight.Bold)
-                        if (!utrErrorMessage.isNullOrBlank()) {
-                            Text(utrErrorMessage, style = MaterialTheme.typography.bodySmall, color = ErrorCrimson)
-                        }
-                        OutlinedTextField(
-                            value = pendingUtrInput,
-                            onValueChange = { pendingUtrInput = it },
-                            label = { Text("12-Digit UPI UTR / Reference *") },
-                            placeholder = { Text("e.g., 432189765432") },
-                            singleLine = true,
-                            trailingIcon = {
-                                IconButton(
-                                    onClick = {
-                                        val pasted = clipboard.getText()?.text?.trim().orEmpty()
-                                        if (pasted.isNotBlank()) pendingUtrInput = pasted
-                                    }
-                                ) {
-                                    Icon(Icons.Default.ContentPaste, contentDescription = "Paste UTR", tint = RoyalBluePrimary)
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Button(
-                            onClick = { onSubmitPendingUtr(pendingUtrInput) },
-                            enabled = !isSubmittingUtr && pendingUtrInput.trim().length >= 6,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
-                        ) {
-                            if (isSubmittingUtr) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = PureWhite, strokeWidth = 2.dp)
-                            } else {
-                                Text("Submit UTR for Verification")
-                            }
-                        }
+                    if (isVerifyingStatus) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = PureWhite, strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Verifying on Server…")
+                    } else {
+                        Text("Refresh / Verify Cashfree Status")
                     }
                 }
             }
@@ -1205,7 +828,7 @@ fun PaymentStatusScreen(
                             ReceiptLine("Cashfree Payment ID", transaction.cfPaymentId)
                         }
                         if (transaction.gatewayReference.isNotBlank()) {
-                            ReceiptLine("Bank / UTR Reference", transaction.gatewayReference)
+                            ReceiptLine("Payment Reference", transaction.gatewayReference)
                         }
                         ReceiptLine("Timestamp", formatTimestamp(transaction.updatedAt ?: transaction.createdAt))
                     }
@@ -1228,12 +851,12 @@ fun PaymentStatusScreen(
             } else if ((status == "VERIFIED" || status == "SUCCESS") && transaction != null && isCashfreeTxn && onVerifyCashfreeStatus != null) {
                 OutlinedButton(
                     onClick = { onVerifyCashfreeStatus(transactionId) },
-                    enabled = !isSubmittingUtr,
+                    enabled = !isVerifyingStatus,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 ) {
                     Text("Refresh Purchase Entitlement")
                 }
-            } else if ((status == "FAILED" || status == "EXPIRED" || status == "CANCELLED") &&
+            } else if ((status == "FAILED" || status == "EXPIRED" || status == "CANCELLED" || (status == "PENDING" && !isCashfreeTxn)) &&
                 transaction != null && onRetryPayment != null
             ) {
                 Button(
@@ -1244,7 +867,7 @@ fun PaymentStatusScreen(
                         .testTag("status_retry_payment_button"),
                     colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = NavyDeep)
                 ) {
-                    Text("Retry Payment • ₹${transaction.amountInr}", fontWeight = FontWeight.Bold)
+                    Text("Retry Payment via Cashfree • ₹${transaction.amountInr}", fontWeight = FontWeight.Bold)
                 }
             }
 
