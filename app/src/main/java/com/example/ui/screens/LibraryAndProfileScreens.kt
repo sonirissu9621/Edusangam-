@@ -43,6 +43,8 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material.icons.filled.SystemUpdate
+import com.example.BuildConfig
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -432,6 +434,7 @@ fun MyProfileScreen(
     onOpenAbout: () -> Unit,
     onOpenSupport: () -> Unit,
     onOpenSuperAdmin: () -> Unit,
+    onCheckForUpdates: (() -> Unit)? = null,
     onSignIn: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -455,6 +458,14 @@ fun MyProfileScreen(
                 actionLabel = "Sign In with Google",
                 onAction = onSignIn
             )
+            if (onCheckForUpdates != null) {
+                ProfileNavRow(
+                    Icons.Default.SystemUpdate,
+                    "Check for App Updates",
+                    "Installed: v${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE})",
+                    onCheckForUpdates
+                )
+            }
             ProfileNavRow(Icons.Default.Info, "About EDUSANGAM", "Learn • Connect • Grow", onOpenAbout)
             ProfileNavRow(Icons.Default.SupportAgent, "Contact & Support", "Help, device resets & queries", onOpenSupport)
             return@Column
@@ -601,6 +612,14 @@ fun MyProfileScreen(
 
         ProfileNavRow(Icons.Default.ShoppingBag, "My Purchases", "View unlocked individual PDF licenses", onOpenPurchases)
         ProfileNavRow(Icons.Default.ReceiptLong, "Payment History", "Unique Transaction IDs & verification logs", onOpenPaymentHistory)
+        if (onCheckForUpdates != null) {
+            ProfileNavRow(
+                Icons.Default.SystemUpdate,
+                "Check for App Updates",
+                "Installed: v${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE})",
+                onCheckForUpdates
+            )
+        }
         ProfileNavRow(Icons.Default.Info, "About EDUSANGAM", "Mission, branding & content protection", onOpenAbout)
         ProfileNavRow(Icons.Default.SupportAgent, "Contact & Support", "Device reset help & merchant support", onOpenSupport)
 

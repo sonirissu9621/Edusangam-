@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -72,6 +73,7 @@ import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.payment.CashfreePaymentBridge
 import com.example.payment.CashfreeSdkEvent
+import com.example.ui.components.AppUpdateDialogHost
 import com.example.ui.components.DeviceMismatchGuardScreen
 import com.example.ui.components.EmptyAcademicState
 import com.example.ui.components.LoadingScreenBox
@@ -83,7 +85,9 @@ import com.example.ui.theme.RoyalBlueDeep
 import com.example.ui.theme.RoyalBluePrimary
 import com.example.ui.theme.SkyBlueLight
 import com.example.ui.theme.SlateTextSecondary
+import com.example.update.AppUpdateRepository
 import com.example.viewmodel.AdminViewModel
+import com.example.viewmodel.AppUpdateViewModel
 import com.example.viewmodel.CatalogViewModel
 import com.example.viewmodel.CommunicationViewModel
 import com.example.viewmodel.SessionStatus
@@ -143,6 +147,16 @@ fun EduSangamApp(
         onDispose { authInstance.removeAuthStateListener(listener) }
     }
 
+    val appUpdateViewModel: AppUpdateViewModel = viewModel(
+        key = "edusangam_app_updater",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                AppUpdateViewModel(AppUpdateRepository(app.applicationContext))
+            }
+        }
+    )
+
     // Attempt silent Google auto-sign-in once during Splash
     LaunchedEffect(resolvedAuth) {
         if (resolvedAuth != null) {
@@ -155,9 +169,20 @@ fun EduSangamApp(
         }
     }
 
+    // Check GitHub Releases once on startup after splash finishes (silent on failure)
+    LaunchedEffect(splashDone) {
+        if (splashDone) {
+            appUpdateViewModel.checkOnStartupOnce()
+        }
+    }
+
     if (!splashDone) {
         SplashScreen(onFinished = { splashDone = true })
         return
+    }
+
+    val triggerManualUpdateCheck: () -> Unit = {
+        appUpdateViewModel.checkForUpdates(isManualCheck = true)
     }
 
     val user = currentUser
@@ -195,6 +220,7 @@ fun EduSangamApp(
 
             UnauthView.GUEST_APP -> GuestExplorerShell(
                 deviceIdentity = deviceIdentity,
+                onCheckForUpdates = triggerManualUpdateCheck,
                 onRequestSignIn = { unauthView = UnauthView.LOGIN }
             )
         }
@@ -208,10 +234,14 @@ fun EduSangamApp(
                 deviceIdentity = deviceIdentity,
                 pendingNotificationDestination = pendingNotificationDestination,
                 onConsumeNotificationDestination = onConsumeNotificationDestination,
+                onCheckForUpdates = triggerManualUpdateCheck,
                 onSignedOut = { unauthView = UnauthView.LOGIN }
             )
         }
     }
+
+    // Automatic & manual in-app update dialog overlay
+    AppUpdateDialogHost(updateViewModel = appUpdateViewModel)
 }
 
 /**
@@ -221,6 +251,7 @@ fun EduSangamApp(
 @Composable
 private fun GuestExplorerShell(
     deviceIdentity: DeviceIdentity,
+    onCheckForUpdates: () -> Unit,
     onRequestSignIn: () -> Unit
 ) {
     val navController = rememberNavController()
@@ -263,7 +294,9 @@ private fun GuestExplorerShell(
         NavHost(
             navController = navController,
             startDestination = Routes.HOME,
-            modifier = Modifier.padding(contentPadding)
+            modifier = Modifier
+                .padding(contentPadding)
+                .consumeWindowInsets(contentPadding)
         ) {
             composable(Routes.HOME) {
                 HomeDashboardScreen(
@@ -360,6 +393,7 @@ private fun GuestExplorerShell(
                     onOpenAbout = { navController.navigate(Routes.ABOUT) },
                     onOpenSupport = { navController.navigate(Routes.CONTACT_SUPPORT) },
                     onOpenSuperAdmin = onRequestSignIn,
+                    onCheckForUpdates = onCheckForUpdates,
                     onSignIn = onRequestSignIn,
                     onSignOut = onRequestSignIn
                 )
@@ -396,6 +430,7 @@ private fun AuthenticatedEduSangamShell(
     deviceIdentity: DeviceIdentity,
     pendingNotificationDestination: PendingNotificationDestination?,
     onConsumeNotificationDestination: () -> Unit,
+    onCheckForUpdates: () -> Unit,
     onSignedOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -502,6 +537,7 @@ private fun AuthenticatedEduSangamShell(
                 sessionViewModel = sessionViewModel,
                 pendingNotificationDestination = pendingNotificationDestination,
                 onConsumeNotificationDestination = onConsumeNotificationDestination,
+                onCheckForUpdates = onCheckForUpdates,
                 onSignOut = performSignOut
             )
         }
@@ -517,6 +553,7 @@ private fun VerifiedMainAppNavigation(
     sessionViewModel: SessionViewModel,
     pendingNotificationDestination: PendingNotificationDestination?,
     onConsumeNotificationDestination: () -> Unit,
+    onCheckForUpdates: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -760,7 +797,9 @@ private fun VerifiedMainAppNavigation(
         NavHost(
             navController = navController,
             startDestination = Routes.HOME,
-            modifier = Modifier.padding(contentPadding)
+            modifier = Modifier
+                .padding(contentPadding)
+                .consumeWindowInsets(contentPadding)
         ) {
             // 5. Home Dashboard
             composable(Routes.HOME) {
@@ -1089,6 +1128,7 @@ private fun VerifiedMainAppNavigation(
                     onOpenAbout = { navController.navigate(Routes.ABOUT) },
                     onOpenSupport = { navController.navigate(Routes.CONTACT_SUPPORT) },
                     onOpenSuperAdmin = { navController.navigate(Routes.SUPER_ADMIN_DASHBOARD) },
+                    onCheckForUpdates = onCheckForUpdates,
                     onSignIn = {},
                     onSignOut = onSignOut
                 )
@@ -1331,6 +1371,7 @@ private fun AdaptiveShellScaffold(
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp && destinations.isNotEmpty()
+        val shellInsets = if (destinations.isEmpty()) WindowInsets(0, 0, 0, 0) else WindowInsets.safeDrawing
         if (useRail) {
             Row(modifier = Modifier.fillMaxSize()) {
                 NavigationRail(containerColor = PureWhite, contentColor = RoyalBluePrimary) {
@@ -1355,7 +1396,7 @@ private fun AdaptiveShellScaffold(
                 Scaffold(
                     modifier = Modifier.weight(1f),
                     containerColor = BlueCanvasWhite,
-                    contentWindowInsets = WindowInsets.safeDrawing,
+                    contentWindowInsets = shellInsets,
                     floatingActionButton = floatingActionButton
                 ) { innerPadding ->
                     content(innerPadding)
@@ -1364,7 +1405,7 @@ private fun AdaptiveShellScaffold(
         } else {
             Scaffold(
                 containerColor = BlueCanvasWhite,
-                contentWindowInsets = WindowInsets.safeDrawing,
+                contentWindowInsets = shellInsets,
                 floatingActionButton = floatingActionButton,
                 bottomBar = {
                     if (destinations.isNotEmpty()) {

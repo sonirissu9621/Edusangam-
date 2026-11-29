@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,18 +9,26 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -56,15 +65,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusEvent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.example.model.AdminPresence
 import com.example.model.ChatMessage
 import com.example.model.SupportChatThread
@@ -117,9 +131,12 @@ fun StudentLiveChatScreen(
     onDismissFeedback: () -> Unit,
     onBack: () -> Unit
 ) {
-    var messageText by remember { mutableStateOf("") }
+    var messageText by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
     val messages = (messagesState as? UiState.Success)?.data.orEmpty()
+    val density = LocalDensity.current
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val isImeVisible = imeBottomPx > 0
 
     LaunchedEffect(Unit) {
         onMarkRead()
@@ -130,10 +147,15 @@ fun StudentLiveChatScreen(
             listState.animateScrollToItem(messages.lastIndex)
         }
     }
+    LaunchedEffect(isImeVisible) {
+        if (isImeVisible && messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
 
     Scaffold(
-        modifier = Modifier.imePadding(),
         containerColor = BlueCanvasWhite,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Column(modifier = Modifier.fillMaxWidth().background(PureWhite)) {
                 TopAppBar(
@@ -198,29 +220,13 @@ fun StudentLiveChatScreen(
                 )
                 HorizontalDivider(color = BlueBorderSoft)
             }
-        },
-        bottomBar = {
-            ChatComposerBar(
-                value = messageText,
-                onValueChange = { messageText = it },
-                isBusy = feedback.isBusy,
-                placeholder = "Message EDUSANGAM Admin…",
-                inputTag = "student_chat_input",
-                sendTag = "student_chat_send_button",
-                onSend = {
-                    val text = messageText.trim()
-                    if (text.isNotEmpty()) {
-                        messageText = ""
-                        onSendMessage(text)
-                    }
-                }
-            )
         }
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
         ) {
             if (!feedback.message.isNullOrBlank() && feedback.isError) {
                 Surface(color = ErrorContainerLight, modifier = Modifier.fillMaxWidth()) {
@@ -236,47 +242,76 @@ fun StudentLiveChatScreen(
                 }
             }
 
-            when (messagesState) {
-                is UiState.Loading -> LoadingScreenBox("Connecting to EDUSANGAM Support…")
-                is UiState.Error -> Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
-                    EmptyAcademicState(
-                        icon = Icons.Default.Chat,
-                        title = "Unable to Load Chat",
-                        description = messagesState.message
-                    )
-                }
-                is UiState.Success -> {
-                    if (messages.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(20.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            EmptyAcademicState(
-                                icon = Icons.Default.SupportAgent,
-                                title = "Direct Chat with EDUSANGAM Admin",
-                                description = "Have a question about BA/B.Sc. PDFs, UPI payments, or device access? Send a message below — your conversation history is securely saved to your account (${profile.fullName})."
-                            )
-                        }
-                    } else {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            itemsIndexed(messages, key = { idx, msg -> "smsg_${idx}_${msg.id}" }) { _, msg ->
-                                val isMine = msg.senderRole == "student"
-                                ChatMessageBubble(
-                                    message = msg,
-                                    isMine = isMine
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                when (messagesState) {
+                    is UiState.Loading -> LoadingScreenBox("Connecting to EDUSANGAM Support…")
+                    is UiState.Error -> Box(
+                        Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(20.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        EmptyAcademicState(
+                            icon = Icons.Default.Chat,
+                            title = "Unable to Load Chat",
+                            description = messagesState.message
+                        )
+                    }
+                    is UiState.Success -> {
+                        if (messages.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(20.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                EmptyAcademicState(
+                                    icon = Icons.Default.SupportAgent,
+                                    title = "Direct Chat with EDUSANGAM Admin",
+                                    description = "Have a question about BA/B.Sc. PDFs, payments, or device access? Send a message below — your conversation history is securely saved to your account (${profile.fullName})."
                                 )
+                            }
+                        } else {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                itemsIndexed(messages, key = { idx, msg -> "smsg_${idx}_${msg.id}" }) { _, msg ->
+                                    val isMine = msg.senderRole == "student"
+                                    ChatMessageBubble(
+                                        message = msg,
+                                        isMine = isMine
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
+
+            ChatComposerBar(
+                value = messageText,
+                onValueChange = { messageText = it },
+                isBusy = feedback.isBusy,
+                placeholder = "Message EDUSANGAM Admin…",
+                inputTag = "student_chat_input",
+                sendTag = "student_chat_send_button",
+                onSend = {
+                    val text = messageText.trim()
+                    if (text.isNotEmpty()) {
+                        messageText = ""
+                        onSendMessage(text)
+                    }
+                }
+            )
         }
     }
 }
@@ -552,9 +587,12 @@ fun AdminChatThreadScreen(
     onDismissFeedback: () -> Unit,
     onBack: () -> Unit
 ) {
-    var replyText by remember { mutableStateOf("") }
+    var replyText by rememberSaveable(studentUid) { mutableStateOf("") }
     val listState = rememberLazyListState()
     val messages = (messagesState as? UiState.Success)?.data.orEmpty()
+    val density = LocalDensity.current
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val isImeVisible = imeBottomPx > 0
 
     val studentName = thread?.studentName?.ifBlank { null }
         ?: studentProfile?.fullName?.ifBlank { null }
@@ -571,10 +609,15 @@ fun AdminChatThreadScreen(
             listState.animateScrollToItem(messages.lastIndex)
         }
     }
+    LaunchedEffect(isImeVisible) {
+        if (isImeVisible && messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
 
     Scaffold(
-        modifier = Modifier.imePadding(),
         containerColor = BlueCanvasWhite,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Column(modifier = Modifier.fillMaxWidth().background(PureWhite)) {
                 TopAppBar(
@@ -608,29 +651,13 @@ fun AdminChatThreadScreen(
                 )
                 HorizontalDivider(color = BlueBorderSoft)
             }
-        },
-        bottomBar = {
-            ChatComposerBar(
-                value = replyText,
-                onValueChange = { replyText = it },
-                isBusy = feedback.isBusy,
-                placeholder = "Reply to $studentName…",
-                inputTag = "admin_chat_reply_input",
-                sendTag = "admin_chat_send_button",
-                onSend = {
-                    val text = replyText.trim()
-                    if (text.isNotEmpty()) {
-                        replyText = ""
-                        onSendReply(studentName, studentEmail, text)
-                    }
-                }
-            )
         }
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
         ) {
             if (!feedback.message.isNullOrBlank() && feedback.isError) {
                 Surface(color = ErrorContainerLight, modifier = Modifier.fillMaxWidth()) {
@@ -672,42 +699,76 @@ fun AdminChatThreadScreen(
                 }
             }
 
-            when (messagesState) {
-                is UiState.Loading -> LoadingScreenBox("Loading conversation…")
-                is UiState.Error -> Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
-                    EmptyAcademicState(
-                        icon = Icons.Default.Chat,
-                        title = "Error Loading Messages",
-                        description = messagesState.message
-                    )
-                }
-                is UiState.Success -> {
-                    if (messages.isEmpty()) {
-                        Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
-                            EmptyAcademicState(
-                                icon = Icons.Default.Chat,
-                                title = "No Messages Yet",
-                                description = "Send a reply below to start assisting $studentName."
-                            )
-                        }
-                    } else {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            itemsIndexed(messages, key = { idx, msg -> "amsg_${idx}_${msg.id}" }) { _, msg ->
-                                val isMine = msg.senderRole == "admin"
-                                ChatMessageBubble(
-                                    message = msg,
-                                    isMine = isMine
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                when (messagesState) {
+                    is UiState.Loading -> LoadingScreenBox("Loading conversation…")
+                    is UiState.Error -> Box(
+                        Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(20.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        EmptyAcademicState(
+                            icon = Icons.Default.Chat,
+                            title = "Error Loading Messages",
+                            description = messagesState.message
+                        )
+                    }
+                    is UiState.Success -> {
+                        if (messages.isEmpty()) {
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(20.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                EmptyAcademicState(
+                                    icon = Icons.Default.Chat,
+                                    title = "No Messages Yet",
+                                    description = "Send a reply below to start assisting $studentName."
                                 )
+                            }
+                        } else {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                itemsIndexed(messages, key = { idx, msg -> "amsg_${idx}_${msg.id}" }) { _, msg ->
+                                    val isMine = msg.senderRole == "admin"
+                                    ChatMessageBubble(
+                                        message = msg,
+                                        isMine = isMine
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
+
+            ChatComposerBar(
+                value = replyText,
+                onValueChange = { replyText = it },
+                isBusy = feedback.isBusy,
+                placeholder = "Reply to $studentName…",
+                inputTag = "admin_chat_reply_input",
+                sendTag = "admin_chat_send_button",
+                onSend = {
+                    val text = replyText.trim()
+                    if (text.isNotEmpty()) {
+                        replyText = ""
+                        onSendReply(studentName, studentEmail, text)
+                    }
+                }
+            )
         }
     }
 }
@@ -779,6 +840,7 @@ private fun ChatMessageBubble(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatComposerBar(
     value: String,
@@ -789,9 +851,15 @@ private fun ChatComposerBar(
     sendTag: String,
     onSend: () -> Unit
 ) {
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+
     Surface(
         color = PureWhite,
-        shadowElevation = 6.dp
+        shadowElevation = 6.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .bringIntoViewRequester(bringIntoViewRequester)
     ) {
         Column {
             HorizontalDivider(color = BlueBorderSoft)
@@ -816,6 +884,11 @@ private fun ChatComposerBar(
                     ),
                     modifier = Modifier
                         .weight(1f)
+                        .onFocusEvent { focusState ->
+                            if (focusState.isFocused) {
+                                scope.launch { bringIntoViewRequester.bringIntoView() }
+                            }
+                        }
                         .testTag(inputTag)
                 )
                 FilledIconButton(
