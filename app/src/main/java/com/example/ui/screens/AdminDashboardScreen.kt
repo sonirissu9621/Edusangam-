@@ -288,16 +288,17 @@ fun SuperAdminDashboardScreen(
         AdminUpiPaymentConfigDialog(
             current = gatewayConfig,
             onDismiss = { showGatewayConfigDialog = false },
-            onSave = { merch, upi, qrBase64, instructions, enabled, rzpEnabled, rzpKeyId, cfUrl ->
+            onSave = { merch, upi, qrBase64, instructions, enabled, cfEnabled, cfEnv, workerUrl, cfFunctionsUrl ->
                 adminViewModel.saveUpiPaymentConfig(
                     merchantName = merch,
                     upiMerchantHandle = upi,
                     qrImageBase64 = qrBase64,
                     paymentInstructions = instructions,
                     enabled = enabled,
-                    razorpayEnabled = rzpEnabled,
-                    razorpayKeyId = rzpKeyId,
-                    cloudFunctionsBaseUrl = cfUrl
+                    cashfreeEnabled = cfEnabled,
+                    cashfreeEnvironment = cfEnv,
+                    paymentWorkerBaseUrl = workerUrl,
+                    cloudFunctionsBaseUrl = cfFunctionsUrl
                 )
                 showGatewayConfigDialog = false
             }
@@ -1194,7 +1195,8 @@ private fun AdminPaymentsTab(
                 txn.materialTitle.lowercase().contains(q) ||
                 txn.id.lowercase().contains(q) ||
                 txn.gatewayReference.lowercase().contains(q) ||
-                txn.razorpayPaymentId.lowercase().contains(q)
+                txn.cfPaymentId.lowercase().contains(q) ||
+                txn.cashfreeOrderId.lowercase().contains(q)
         }
     }
 
@@ -1260,7 +1262,8 @@ private fun AdminPaymentsTab(
         }
 
         item(key = "payments_upi_card") {
-            val isReady = (gatewayConfig.razorpayEnabled && gatewayConfig.cloudFunctionsBaseUrl.isNotBlank()) ||
+            val isCashfreeReady = gatewayConfig.cashfreeEnabled && gatewayConfig.paymentWorkerBaseUrl.startsWith("https://")
+            val isReady = isCashfreeReady ||
                 (gatewayConfig.enabled && (gatewayConfig.upiMerchantHandle.isNotBlank() || gatewayConfig.qrImageBase64.isNotBlank()))
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -1276,10 +1279,10 @@ private fun AdminPaymentsTab(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Payment & Razorpay Settings", style = MaterialTheme.typography.titleMedium, color = PureWhite)
+                        Text("Payment & Cashfree PG Settings", style = MaterialTheme.typography.titleMedium, color = PureWhite)
                         StatusPill(
                             text = when {
-                                gatewayConfig.razorpayEnabled -> "RAZORPAY READY"
+                                isCashfreeReady -> "CASHFREE ${gatewayConfig.cashfreeEnvironment}"
                                 isReady -> "UPI ACTIVE"
                                 else -> "SETUP NEEDED"
                             },
@@ -1288,12 +1291,12 @@ private fun AdminPaymentsTab(
                         )
                     }
                     Text(
-                        text = "Payee: ${gatewayConfig.merchantName.ifBlank { "EDUSANGAM" }} • UPI ID: ${gatewayConfig.upiMerchantHandle.ifBlank { "Not set" }}",
+                        text = "Cashfree Worker: ${gatewayConfig.paymentWorkerBaseUrl.ifBlank { "Not configured yet (deploy /cloudflare-worker)" }}",
                         style = MaterialTheme.typography.bodySmall,
                         color = GoldLight
                     )
                     Text(
-                        text = "Cloud Functions: ${gatewayConfig.cloudFunctionsBaseUrl.ifBlank { "Not configured yet (required for Razorpay & FCM push)" }}",
+                        text = "FCM Push Functions: ${gatewayConfig.cloudFunctionsBaseUrl.ifBlank { "Not configured yet (optional for FCM broadcasts)" }}",
                         style = MaterialTheme.typography.labelSmall,
                         color = PureWhite.copy(alpha = 0.9f)
                     )
@@ -1304,7 +1307,7 @@ private fun AdminPaymentsTab(
                     ) {
                         Icon(Icons.Default.Settings, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Configure UPI / Razorpay & Functions", fontWeight = FontWeight.Bold)
+                        Text("Configure Cashfree PG & Payment Settings", fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1361,7 +1364,7 @@ private fun AdminPaymentsTab(
             item(key = "payments_empty") {
                 EmptyAcademicState(
                     title = "No Transactions in This Filter",
-                    description = "Student Razorpay UPI QR orders and UPI/UTR payment records will appear here in real time."
+                    description = "Student Cashfree PG orders and UPI/UTR payment records will appear here in real time."
                 )
             }
         } else {
@@ -1408,7 +1411,7 @@ private fun AdminPaymentsTab(
                         }
 
                         // Highlighted Payment Reference / Gateway ID / UTR Box
-                        val displayRef = txn.razorpayPaymentId.ifBlank { txn.gatewayReference }
+                        val displayRef = txn.cfPaymentId.ifBlank { txn.gatewayReference }
                         if (displayRef.isNotBlank()) {
                             Surface(
                                 color = GoldContainerLight,
@@ -1423,7 +1426,7 @@ private fun AdminPaymentsTab(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = if (txn.razorpayPaymentId.isNotBlank()) "Razorpay Payment ID" else "UPI UTR / Reference Number",
+                                            text = if (txn.cfPaymentId.isNotBlank()) "Cashfree Payment ID" else "UPI UTR / Reference Number",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = GoldDark
                                         )
@@ -1450,8 +1453,8 @@ private fun AdminPaymentsTab(
                         }
 
                         Text("Transaction ID: ${txn.id}", style = MaterialTheme.typography.labelSmall, color = GoldDark)
-                        if (txn.razorpayOrderId.isNotBlank()) {
-                            Text("Razorpay Order: ${txn.razorpayOrderId}", style = MaterialTheme.typography.labelSmall, color = RoyalBluePrimary)
+                        if (txn.cashfreeOrderId.isNotBlank()) {
+                            Text("Cashfree Order ID: ${txn.cashfreeOrderId}", style = MaterialTheme.typography.labelSmall, color = RoyalBluePrimary)
                         }
                         Text(
                             "${txn.gatewayProvider} • ${formatTimestamp(txn.verifiedAt ?: txn.updatedAt ?: txn.createdAt)}",

@@ -1,0 +1,58 @@
+name = "edusangam-payment"
+main = "src/index.js"
+compatibility_date = "2025-02-01"
+
+# Default environment targets the existing "edusangam-payment" Worker in SANDBOX mode
+# so accidental deploys never touch Production automatically.
+[vars]
+CASHFREE_ENV = "SANDBOX"
+CASHFREE_API_VERSION = "2023-08-01"
+FIREBASE_PROJECT_ID = "gen-lang-client-0346979795"
+FIREBASE_DATABASE_ID = "ai-studio-android-edusanga-5cc4b3a1-abb3-463a-b66b-24f276e4d982"
+# Comma-separated allowed web origins for CORS (Android OkHttp requests do not send Origin).
+# Never use "*" on authenticated routes.
+ALLOWED_ORIGINS = "https://sonirissu9621.github.io"
+# Maximum past age in seconds accepted for x-webhook-timestamp (allows delayed Cashfree retries while blocking old replays).
+WEBHOOK_MAX_SKEW_SECONDS = "3600"
+
+# Dedicated Sandbox environment (recommended for isolated pre-production testing)
+[env.sandbox]
+name = "edusangam-payment-sandbox"
+[env.sandbox.vars]
+CASHFREE_ENV = "SANDBOX"
+CASHFREE_API_VERSION = "2023-08-01"
+FIREBASE_PROJECT_ID = "gen-lang-client-0346979795"
+FIREBASE_DATABASE_ID = "ai-studio-android-edusanga-5cc4b3a1-abb3-463a-b66b-24f276e4d982"
+ALLOWED_ORIGINS = "https://sonirissu9621.github.io"
+WEBHOOK_MAX_SKEW_SECONDS = "3600"
+
+# Dedicated Production environment — deploy ONLY via `npx wrangler deploy --env production`
+# AFTER Sandbox end-to-end tests pass and live Cashfree secrets are set with `--env production`.
+[env.production]
+name = "edusangam-payment"
+[env.production.vars]
+CASHFREE_ENV = "PRODUCTION"
+CASHFREE_API_VERSION = "2023-08-01"
+FIREBASE_PROJECT_ID = "gen-lang-client-0346979795"
+FIREBASE_DATABASE_ID = "ai-studio-android-edusanga-5cc4b3a1-abb3-463a-b66b-24f276e4d982"
+ALLOWED_ORIGINS = "https://sonirissu9621.github.io"
+WEBHOOK_MAX_SKEW_SECONDS = "3600"
+
+# REQUIRED SECRETS — NEVER commit values here. Set per environment via:
+#   Default / Sandbox on edusangam-payment:
+#     npx wrangler secret put CASHFREE_APP_ID
+#     npx wrangler secret put CASHFREE_SECRET_KEY
+#     npx wrangler secret put FIREBASE_CLIENT_EMAIL
+#     npx wrangler secret put FIREBASE_PRIVATE_KEY
+#
+#   Isolated Sandbox worker (edusangam-payment-sandbox):
+#     npx wrangler secret put CASHFREE_APP_ID --env sandbox
+#     npx wrangler secret put CASHFREE_SECRET_KEY --env sandbox
+#     npx wrangler secret put FIREBASE_CLIENT_EMAIL --env sandbox
+#     npx wrangler secret put FIREBASE_PRIVATE_KEY --env sandbox
+#
+#   Production (ONLY when ready to go live):
+#     npx wrangler secret put CASHFREE_APP_ID --env production
+#     npx wrangler secret put CASHFREE_SECRET_KEY --env production
+#     npx wrangler secret put FIREBASE_CLIENT_EMAIL --env production
+#     npx wrangler secret put FIREBASE_PRIVATE_KEY --env production

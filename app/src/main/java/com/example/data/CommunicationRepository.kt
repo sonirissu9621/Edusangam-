@@ -41,19 +41,30 @@ data class BroadcastDeliveryResult(
     val pushNote: String
 )
 
-data class RazorpayBackendOrderResult(
+data class CashfreeBackendOrderResult(
+    val orderId: String,
     val transactionId: String,
+    val cfOrderId: String,
+    val paymentSessionId: String,
     val paymentReference: String,
-    val razorpayOrderId: String,
-    val qrCodeUrl: String,
-    val upiIntentUrl: String
+    val cfEnvironment: String,
+    val amountInr: Long,
+    val currency: String
+)
+
+data class CashfreeVerificationResult(
+    val verified: Boolean,
+    val status: String,
+    val cfPaymentId: String,
+    val materialId: String,
+    val message: String
 )
 
 /**
  * Dedicated repository for:
  * 1. Real-Time Student <-> Admin Live Chat Support (strict UID isolation)
  * 2. Admin Broadcast Notifications & Student Notification Center + FCM Backend Trigger
- * 3. Cloud Functions Razorpay Payment Order Invocation (never simulates fake success)
+ * 3. Cloudflare Worker Cashfree PG Order Creation & Server-Side Payment Verification
  */
 class CommunicationRepository(
     private val db: FirebaseFirestore,
@@ -584,7 +595,7 @@ class CommunicationRepository(
     }
 
     // -------------------------------------------------------------------------
-    // CLOUD FUNCTIONS SECURE HTTPS CALLS (FCM BROADCAST + RAZORPAY ORDER)
+    // BACKEND HTTPS CALLS (FCM BROADCAST + CLOUDFLARE WORKER CASHFREE PG)
     // -------------------------------------------------------------------------
     private suspend fun invokeCloudFunctionBroadcast(
         baseUrl: String,
@@ -635,32 +646,29 @@ class CommunicationRepository(
     }
 
     /**
-     * Calls the real Firebase Cloud Function `createPaymentOrder` when Razorpay automation is enabled.
+     * Calls the Cloudflare Worker `POST /api/payments/create-order` endpoint.
+     * Sends ONLY the Firebase ID token + materialId — never amount, title, userId, or status.
      * Never simulates or fakes a successful payment!
      */
-    suspend fun createAutomatedRazorpayOrder(
-        cloudFunctionsBaseUrl: String,
-        materialId: String,
-        subjectName: String,
-        programmeName: String
-    ): Result<RazorpayBackendOrderResult> = withContext(Dispatchers.IO) {
+    suspend fun createCashfreeOrder(
+        paymentWorkerBaseUrl: String,
+        materialId: String
+    ): Result<CashfreeBackendOrderResult> = withContext(Dispatchers.IO) {
         try {
-            val baseUrl = cloudFunctionsBaseUrl.trim().trimEnd('/')
+            val baseUrl = paymentWorkerBaseUrl.trim().trimEnd('/')
             if (!baseUrl.startsWith("https://")) {
                 return@withContext Result.failure(
-                    IllegalStateException("Cloud Functions URL is not configured yet for automated Razorpay orders.")
+                    IllegalStateException("Cloudflare Worker Payment URL is not configured yet for Cashfree checkout.")
                 )
             }
-            val idToken = auth.currentUser?.getIdToken(false)?.await()?.token
+            val idToken = auth.currentUser?.getIdToken(true)?.await()?.token
                 ?: return@withContext Result.failure(IllegalStateException("Please sign in again to create a payment order."))
 
             val payload = JSONObject().apply {
-                put("materialId", materialId)
-                put("subjectName", subjectName)
-                put("programmeName", programmeName)
+                put("materialId", materialId.trim())
             }
             val request = Request.Builder()
-                .url("$baseUrl/createPaymentOrder")
+                .url("$baseUrl/api/payments/create-order")
                 .header("Authorization", "Bearer $idToken")
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
@@ -670,20 +678,85 @@ class CommunicationRepository(
                 val json = runCatching { JSONObject(respStr) }.getOrNull()
                 if (!resp.isSuccessful) {
                     val errMsg = json?.optString("message").orEmpty()
-                        .ifBlank { "Payment gateway backend returned HTTP ${resp.code}." }
+                        .ifBlank { "Cashfree payment backend returned HTTP ${resp.code}." }
                     return@withContext Result.failure(IllegalStateException(errMsg))
                 }
-                val txnId = json?.optString("transactionId").orEmpty()
-                if (txnId.isBlank()) {
-                    return@withContext Result.failure(IllegalStateException("Invalid order response from payment backend."))
+                val orderId = json?.optString("orderId").orEmpty()
+                    .ifBlank { json?.optString("transactionId").orEmpty() }
+                val sessionId = json?.optString("paymentSessionId").orEmpty()
+                if (orderId.isBlank() || sessionId.isBlank()) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Invalid Cashfree order session returned by payment backend.")
+                    )
+                }
+                val cfEnvironment = json?.optString("cfEnvironment").orEmpty().trim().uppercase()
+                if (cfEnvironment != "SANDBOX" && cfEnvironment != "PRODUCTION") {
+                    return@withContext Result.failure(
+                        IllegalStateException("Invalid Cashfree environment returned by payment backend.")
+                    )
                 }
                 Result.success(
-                    RazorpayBackendOrderResult(
-                        transactionId = txnId,
+                    CashfreeBackendOrderResult(
+                        orderId = orderId,
+                        transactionId = json?.optString("transactionId").orEmpty().ifBlank { orderId },
+                        cfOrderId = json?.optString("cfOrderId").orEmpty(),
+                        paymentSessionId = sessionId,
                         paymentReference = json?.optString("paymentReference").orEmpty(),
-                        razorpayOrderId = json?.optString("razorpayOrderId").orEmpty(),
-                        qrCodeUrl = json?.optString("qrCodeUrl").orEmpty(),
-                        upiIntentUrl = json?.optString("upiIntentUrl").orEmpty()
+                        cfEnvironment = cfEnvironment,
+                        amountInr = json?.optLong("amountInr", 0L) ?: 0L,
+                        currency = json?.optString("currency").orEmpty().ifBlank { "INR" }
+                    )
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Calls the Cloudflare Worker `POST /api/payments/verify-order` endpoint to verify
+     * payment status strictly server-side with Cashfree's PG API before unlocking.
+     */
+    suspend fun verifyCashfreeOrder(
+        paymentWorkerBaseUrl: String,
+        orderId: String
+    ): Result<CashfreeVerificationResult> = withContext(Dispatchers.IO) {
+        try {
+            val baseUrl = paymentWorkerBaseUrl.trim().trimEnd('/')
+            if (!baseUrl.startsWith("https://")) {
+                return@withContext Result.failure(
+                    IllegalStateException("Cloudflare Worker Payment URL is not configured.")
+                )
+            }
+            val idToken = auth.currentUser?.getIdToken(true)?.await()?.token
+                ?: return@withContext Result.failure(IllegalStateException("Please sign in again to verify payment status."))
+
+            val payload = JSONObject().apply {
+                put("orderId", orderId.trim())
+            }
+            val request = Request.Builder()
+                .url("$baseUrl/api/payments/verify-order")
+                .header("Authorization", "Bearer $idToken")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            httpClient.newCall(request).execute().use { resp ->
+                val respStr = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(respStr) }.getOrNull()
+                if (!resp.isSuccessful) {
+                    val errMsg = json?.optString("message").orEmpty()
+                        .ifBlank { "Backend payment verification returned HTTP ${resp.code}." }
+                    return@withContext Result.failure(IllegalStateException(errMsg))
+                }
+                Result.success(
+                    CashfreeVerificationResult(
+                        verified = json?.optBoolean("verified", false) ?: false,
+                        status = json?.optString("status").orEmpty().ifBlank { "PENDING" },
+                        cfPaymentId = json?.optString("cfPaymentId").orEmpty(),
+                        materialId = json?.optString("materialId").orEmpty(),
+                        message = json?.optString("message").orEmpty()
                     )
                 )
             }

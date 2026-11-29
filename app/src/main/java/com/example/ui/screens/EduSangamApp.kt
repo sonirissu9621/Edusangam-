@@ -70,6 +70,8 @@ import com.example.model.EduSangamConstants
 import com.example.model.PaymentGatewayConfig
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.payment.CashfreePaymentBridge
+import com.example.payment.CashfreeSdkEvent
 import com.example.ui.components.DeviceMismatchGuardScreen
 import com.example.ui.components.EmptyAcademicState
 import com.example.ui.components.LoadingScreenBox
@@ -593,6 +595,20 @@ private fun VerifiedMainAppNavigation(
     val ownChatMessagesState by commViewModel.ownChatMessages.collectAsStateWithLifecycle()
     val commFeedback by commViewModel.feedback.collectAsStateWithLifecycle()
 
+    // Collect official Cashfree Android SDK callbacks and verify strictly on the Cloudflare Worker backend
+    LaunchedEffect(catalogViewModel) {
+        CashfreePaymentBridge.events.collect { event ->
+            when (event) {
+                is CashfreeSdkEvent.PaymentVerify -> {
+                    catalogViewModel.verifyCashfreePaymentOnBackend(event.orderId)
+                }
+                is CashfreeSdkEvent.PaymentFailure -> {
+                    catalogViewModel.onCashfreeSdkFailure(event.orderId, event.message)
+                }
+            }
+        }
+    }
+
     var showInlineSupportEdit by remember { mutableStateOf(false) }
 
     if (showInlineSupportEdit && adminViewModel != null) {
@@ -960,6 +976,12 @@ private fun VerifiedMainAppNavigation(
                             }
                         }
                     },
+                    onVerifyCashfreeOrder = { orderId ->
+                        catalogViewModel.verifyCashfreePaymentOnBackend(orderId)
+                    },
+                    onCashfreeLaunchError = { orderId, errMsg ->
+                        catalogViewModel.onCashfreeSdkFailure(orderId, errMsg)
+                    },
                     onSubmitReference = { txnId, ref ->
                         catalogViewModel.submitPaymentReferenceForVerification(txnId, matId, ref) { id ->
                             navController.navigate(Routes.paymentStatus(id))
@@ -981,7 +1003,7 @@ private fun VerifiedMainAppNavigation(
                 PaymentStatusScreen(
                     transactionId = txnId,
                     transaction = txn,
-                    isSubmittingUtr = checkoutState.isProcessing,
+                    isSubmittingUtr = checkoutState.isProcessing || checkoutState.isVerifyingBackend,
                     utrErrorMessage = if (checkoutState.isError) checkoutState.message else null,
                     onSubmitPendingUtr = { ref ->
                         catalogViewModel.submitPaymentReferenceForVerification(
@@ -990,6 +1012,9 @@ private fun VerifiedMainAppNavigation(
                             gatewayReference = ref,
                             onNavigateToStatus = {}
                         )
+                    },
+                    onVerifyCashfreeStatus = { orderId ->
+                        catalogViewModel.verifyCashfreePaymentOnBackend(orderId)
                     },
                     onRetryPayment = { matId ->
                         catalogViewModel.resetCheckoutState()

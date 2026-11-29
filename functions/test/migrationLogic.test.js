@@ -54,7 +54,7 @@ test("2. Skips already-canonical purchase documents without writes", () => {
       amount: 99,
       currency: "INR",
       paymentStatus: "SUCCESS",
-      verifiedBy: "razorpay_qr_code.credited",
+      verifiedBy: "cashfree_webhook",
       purchasedAt: FALLBACK_TS,
     },
     DELETE_SENTINEL,

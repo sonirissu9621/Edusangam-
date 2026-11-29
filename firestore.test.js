@@ -589,9 +589,9 @@ test("7. Automated Payment anti-tampering & webhook_events client lockout", asyn
     });
   });
 
-  // Student A creates PENDING transaction
+  // Student A creates PENDING transaction (manual UPI fallback only — never with Cashfree gateway IDs)
   await assertSucceeds(
-    studentADb.collection("transactions").doc("TXN_RZP_001").set({
+    studentADb.collection("transactions").doc("TXN_CF_001").set({
       userId: STUDENT_A_UID,
       userEmail: "studenta@example.com",
       productId: "PROD_MAT_1",
@@ -599,7 +599,41 @@ test("7. Automated Payment anti-tampering & webhook_events client lockout", asyn
       materialTitle: "BA Ancient History Notes",
       amountInr: 99,
       currency: "INR",
-      gatewayProvider: "Razorpay UPI QR",
+      gatewayProvider: "UPI & QR Scanner",
+      status: "PENDING",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Student A CANNOT spoof Cashfree payment/order/session IDs or cfEnvironment on client-created transactions
+  await assertFails(
+    studentADb.collection("transactions").doc("TXN_CF_SPOOF").set({
+      userId: STUDENT_A_UID,
+      userEmail: "studenta@example.com",
+      productId: "PROD_MAT_1",
+      materialId: "mat_1",
+      materialTitle: "BA Ancient History Notes",
+      amountInr: 99,
+      currency: "INR",
+      gatewayProvider: "Cashfree PG",
+      cfPaymentId: "cf_spoof_123",
+      status: "PENDING",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    studentADb.collection("transactions").doc("TXN_CF_ENV_SPOOF").set({
+      userId: STUDENT_A_UID,
+      userEmail: "studenta@example.com",
+      productId: "PROD_MAT_1",
+      materialId: "mat_1",
+      materialTitle: "BA Ancient History Notes",
+      amountInr: 99,
+      currency: "INR",
+      gatewayProvider: "Cashfree PG",
+      cfEnvironment: "PRODUCTION",
       status: "PENDING",
       createdAt: now,
       updatedAt: now,
@@ -608,19 +642,44 @@ test("7. Automated Payment anti-tampering & webhook_events client lockout", asyn
 
   // Student A CANNOT set status to SUCCESS or VERIFIED
   await assertFails(
-    studentADb.collection("transactions").doc("TXN_RZP_001").update({
+    studentADb.collection("transactions").doc("TXN_CF_001").update({
       status: "SUCCESS",
       updatedAt: pastDate(1000),
     })
   );
   await assertFails(
-    studentADb.collection("transactions").doc("TXN_RZP_001").update({
+    studentADb.collection("transactions").doc("TXN_CF_001").update({
       status: "VERIFIED",
       updatedAt: pastDate(1000),
     })
   );
 
-  // Neither Student nor Admin client SDK can access webhook_events (Cloud Functions Admin SDK only)
+  // Admin can save Cashfree public Worker URL + environment, but Firestore rules reject storing secrets
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("payment_gateway").set({
+      providerName: "Cashfree PG",
+      merchantName: "EDUSANGAM",
+      cashfreeEnabled: true,
+      cashfreeEnvironment: "SANDBOX",
+      paymentWorkerBaseUrl: "https://edusangam-payment.example.workers.dev",
+      currency: "INR",
+      enabled: false,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    adminDb.collection("app_config").doc("payment_gateway").set({
+      providerName: "Cashfree PG",
+      merchantName: "EDUSANGAM",
+      cashfreeEnabled: true,
+      cashfreeSecretKey: "cfsk_should_never_be_stored",
+      currency: "INR",
+      enabled: false,
+      updatedAt: now,
+    })
+  );
+
+  // Neither Student nor Admin client SDK can access webhook_events (backend Service Account only)
   await assertFails(studentADb.collection("webhook_events").doc("evt_1").get());
   await assertFails(studentADb.collection("webhook_events").doc("evt_1").set({ eventId: "evt_1" }));
   await assertFails(adminDb.collection("webhook_events").doc("evt_1").set({ eventId: "evt_1" }));

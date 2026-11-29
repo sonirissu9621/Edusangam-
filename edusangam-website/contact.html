@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Contact Us — EduSangam | Student, Payment &amp; Privacy Support</title>
+  <meta name="description" content="Contact EduSangam for student support, payment-related complaints, refund requests, and privacy inquiries.">
+  <meta name="robots" content="index, follow">
+  <meta property="og:title" content="Contact Us — EduSangam">
+  <meta property="og:description" content="Reach EduSangam support for study materials, APK installation, payment complaints, refund requests, and privacy queries.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://sonirissu9621.github.io/edusangam-website/contact.html">
+  <link rel="canonical" href="https://sonirissu9621.github.io/edusangam-website/contact.html">
+  <link rel="icon" type="image/png" href="./favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="./index.html" class="brand-link" aria-label="EduSangam Home">
+        <img src="./edusangam-logo.jpg" alt="EduSangam Official Logo" class="brand-logo" width="46" height="46">
+        <span class="brand-text">
+          <span class="brand-name">EduSangam</span>
+          <span class="brand-tagline">Learn. Explore. Grow.</span>
+        </span>
+      </a>
+      <nav class="nav-desktop" aria-label="Main Navigation">
+        <a href="./index.html" class="nav-link">Home</a>
+        <a href="./about.html" class="nav-link">About Us</a>
+        <a href="./study-materials.html" class="nav-link">Study Materials</a>
+        <a href="./download.html" class="nav-link">Download App</a>
+        <a href="./contact.html" class="nav-link active">Contact Us</a>
+      </nav>
+      <div class="nav-actions">
+        <a href="https://github.com/sonirissu9621/Edusangam-/releases/download/v1.0.0/app-debug.apk" data-apk-link class="btn btn-primary btn-sm btn-header-apk" rel="noopener">Download App</a>
+        <button id="mobile-menu-toggle" class="menu-toggle" type="button" aria-label="Open navigation menu" aria-expanded="false" aria-controls="mobile-nav">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <nav id="mobile-nav" class="mobile-nav" aria-label="Mobile Navigation">
+    <ul class="mobile-nav-list">
+      <li><a href="./index.html" class="mobile-nav-link">Home</a></li>
+      <li><a href="./about.html" class="mobile-nav-link">About Us</a></li>
+      <li><a href="./study-materials.html" class="mobile-nav-link">Study Materials</a></li>
+      <li><a href="./download.html" class="mobile-nav-link">Download App</a></li>
+      <li><a href="./contact.html" class="mobile-nav-link active">Contact Us</a></li>
+      <li><a href="./privacy-policy.html" class="mobile-nav-link">Privacy Policy</a></li>
+      <li><a href="./terms-and-conditions.html" class="mobile-nav-link">Terms &amp; Conditions</a></li>
+      <li><a href="./refund-policy.html" class="mobile-nav-link">Refund &amp; Cancellation Policy</a></li>
+    </ul>
+    <a href="https://github.com/sonirissu9621/Edusangam-/releases/download/v1.0.0/app-debug.apk" data-apk-link class="btn btn-primary" style="width: 100%;" rel="noopener">Download EduSangam Android App</a>
+  </nav>
+
+  <main>
+    <section class="page-hero">
+      <div class="container">
+        <span class="eyebrow dark-pill">Support &amp; Inquiries</span>
+        <h1>Contact EduSangam</h1>
+        <p>Reach out for student support, payment-related assistance, refund inquiries, or privacy questions.</p>
+      </div>
+    </section>
+
+    <section class="section section-alt">
+      <div class="container">
+        <div class="grid-2" style="align-items: start;">
+          <!-- Contact Form -->
+          <div class="card card-static">
+            <h2 style="font-size: 1.55rem; margin-bottom: 6px;">Send a Support Message</h2>
+            <p style="margin-bottom: 20px;">
+              Fill out the form below to prepare an email to our official EduSangam support desk. Please include your registered email and any relevant order or transaction ID for faster help.
+            </p>
+
+            <form id="edusangam-contact-form" novalidate>
+              <div class="form-group">
+                <label class="form-label" for="contact-name">Full Name *</label>
+                <input id="contact-name" name="name" type="text" class="form-control" placeholder="Enter your full name" required autocomplete="name">
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="contact-email">Your Email Address *</label>
+                <input id="contact-email" name="email" type="email" class="form-control" placeholder="Enter your email address" required autocomplete="email">
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="contact-subject">Subject / Category *</label>
+                <select id="contact-subject" name="subject" class="form-control" required>
+                  <option value="">Select an inquiry type</option>
+                  <option value="General Student Support">General Student Support</option>
+                  <option value="Payment-Related Complaint">Payment-Related Complaint</option>
+                  <option value="Refund Request">Refund Request</option>
+                  <option value="Missing PDF Access After Payment">Missing PDF Access After Payment</option>
+                  <option value="Android App / Installation Help">Android App / Installation Help</option>
+                  <option value="Privacy Policy / Data Request">Privacy Policy / Data Request</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="contact-message">Message *</label>
+                <textarea id="contact-message" name="message" class="form-control" placeholder="Describe your question or issue clearly. For payment or refund requests, include your registered email, Transaction/Order ID, amount, date, and PDF title." required></textarea>
+              </div>
+
+              <button type="submit" class="btn btn-primary btn-lg" style="width: 100%;">
+                Prepare Support Email
+              </button>
+
+              <div id="contact-form-status" class="form-status" role="status" aria-live="polite"></div>
+            </form>
+          </div>
+
+          <!-- Official Contact Details & Guidelines -->
+          <div style="display: flex; flex-direction: column; gap: 20px;">
+            <div class="card card-static" id="contact-config-notice">
+              <h3>Official Contact Details</h3>
+              <p style="margin-bottom: 10px;">
+                <strong>Platform Name:</strong> EduSangam
+              </p>
+              <p style="margin-bottom: 10px;">
+                <strong>Official Support Email:</strong><br>
+                <a href="#contact-config-notice" data-contact-email>[REPLACE_WITH_OFFICIAL_CONTACT_EMAIL]</a>
+              </p>
+              <p style="margin-bottom: 14px;">
+                <strong>Support Hours:</strong><br>
+                <span data-support-hours>[CONFIGURE_SUPPORT_HOURS_BEFORE_PUBLISHING]</span>
+              </p>
+              <div class="notice-box warning" style="margin: 0;">
+                <p style="margin-bottom: 0; font-size: 0.88rem; color: #5c3a00;">
+                  <strong>Administrator Configuration Note:</strong> Update <code>contactEmail</code> and <code>supportHours</code> in <code>config.js</code> before publishing this website publicly. No placeholder phone number or office address is fabricated here.
+                </p>
+              </div>
+            </div>
+
+            <div class="card card-static">
+              <h3>Student Support Instructions</h3>
+              <p style="margin-bottom: 0;">
+                Signed-in students using the EduSangam Android app can also contact support directly through the in-app <strong>Live Chat Support</strong> option, or reach us by email with your registered Google account email and clear description of your query.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Specific Complaint Categories -->
+    <section class="section section-soft">
+      <div class="container">
+        <div class="section-header">
+          <span class="eyebrow">Dedicated Guidance</span>
+          <h2 class="section-title">How to Submit Payment, Refund, or Privacy Requests</h2>
+          <p class="section-subtitle">Including the right details helps us review and resolve your request accurately.</p>
+        </div>
+
+        <div class="grid-3">
+          <div class="card card-static">
+            <h3>Payment-Related Complaints</h3>
+            <p>If your payment failed after debit, shows pending unexpectedly, or did not unlock the exact PDF you purchased, email us with:</p>
+            <ul style="margin-bottom: 0;">
+              <li>Registered account email</li>
+              <li>Order ID / Payment Reference</li>
+              <li>Payment date &amp; exact amount</li>
+              <li>PDF title involved</li>
+            </ul>
+          </div>
+
+          <div class="card card-static">
+            <h3>Refund-Related Complaints</h3>
+            <p>For eligible duplicate charges, incorrect amounts, or verified unresolved access issues, review our <a href="./refund-policy.html">Refund and Cancellation Policy</a> and submit:</p>
+            <ul style="margin-bottom: 0;">
+              <li>Subject: <code>Refund Request</code></li>
+              <li>Registered student email</li>
+              <li>Gateway Transaction / Order ID</li>
+              <li>Reason for refund review</li>
+            </ul>
+          </div>
+
+          <div class="card card-static">
+            <h3>Privacy-Related Inquiries</h3>
+            <p>For questions about personal data, Firebase account records, notification preferences, or our <a href="./privacy-policy.html">Privacy Policy</a>, contact us with:</p>
+            <ul style="margin-bottom: 0;">
+              <li>Subject: <code>Privacy Policy / Data Request</code></li>
+              <li>Your registered account email</li>
+              <li>Specific privacy question or request</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div>
+          <div class="footer-brand">
+            <img src="./edusangam-logo.jpg" alt="EduSangam Logo" class="brand-logo" width="44" height="44">
+            <div class="brand-text">
+              <span class="brand-name">EduSangam</span>
+              <span class="brand-tagline">Learn. Explore. Grow.</span>
+            </div>
+          </div>
+          <p class="footer-desc">EduSangam is an educational platform designed to help students access academic resources, study materials, notes and PDF learning resources through a simple and convenient experience.</p>
+        </div>
+        <div>
+          <h3 class="footer-heading">Platform</h3>
+          <ul class="footer-links">
+            <li><a href="./index.html">Home</a></li>
+            <li><a href="./about.html">About Us</a></li>
+            <li><a href="./study-materials.html">Study Materials</a></li>
+            <li><a href="./download.html">Download App</a></li>
+            <li><a href="./contact.html">Contact Us</a></li>
+          </ul>
+        </div>
+        <div>
+          <h3 class="footer-heading">Legal &amp; Policies</h3>
+          <ul class="footer-links">
+            <li><a href="./privacy-policy.html">Privacy Policy</a></li>
+            <li><a href="./terms-and-conditions.html">Terms and Conditions</a></li>
+            <li><a href="./refund-policy.html">Refund &amp; Cancellation Policy</a></li>
+          </ul>
+        </div>
+        <div>
+          <h3 class="footer-heading">Android App</h3>
+          <ul class="footer-links">
+            <li><a href="https://github.com/sonirissu9621/Edusangam-/releases/download/v1.0.0/app-debug.apk" data-apk-link rel="noopener">Download APK (v1.0.0)</a></li>
+            <li><a href="./download.html">APK Installation Steps</a></li>
+            <li><span style="font-size: 0.84rem;">Support: <span data-contact-email>[REPLACE_WITH_OFFICIAL_CONTACT_EMAIL]</span></span></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>&copy; <span data-year>2026</span> EduSangam. All rights reserved.</span>
+        <span>Learn. Explore. Grow.</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./config.js"></script>
+  <script src="./main.js"></script>
+</body>
+</html>

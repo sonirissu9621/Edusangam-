@@ -293,18 +293,20 @@ class AdminViewModel(
         qrImageBase64: String,
         paymentInstructions: String,
         enabled: Boolean,
-        razorpayEnabled: Boolean = false,
-        razorpayKeyId: String = "",
+        cashfreeEnabled: Boolean = false,
+        cashfreeEnvironment: String = "SANDBOX",
+        paymentWorkerBaseUrl: String = "",
         cloudFunctionsBaseUrl: String = ""
-    ) = runAdminTask("Payment & Razorpay settings saved.") {
+    ) = runAdminTask("Payment & Cashfree settings saved.") {
         repository.savePaymentGatewayConfig(
             merchantName = merchantName,
             upiMerchantHandle = upiMerchantHandle,
             qrImageBase64 = qrImageBase64,
             paymentInstructions = paymentInstructions,
             enabled = enabled,
-            razorpayEnabled = razorpayEnabled,
-            razorpayKeyId = razorpayKeyId,
+            cashfreeEnabled = cashfreeEnabled,
+            cashfreeEnvironment = cashfreeEnvironment,
+            paymentWorkerBaseUrl = paymentWorkerBaseUrl,
             cloudFunctionsBaseUrl = cloudFunctionsBaseUrl
         )
     }

@@ -1,0 +1,17 @@
+{
+  "name": "edusangam-payment",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker backend for EduSangam Cashfree Payment Gateway integration",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "deploy:sandbox": "wrangler deploy --env sandbox",
+    "deploy:production": "wrangler deploy --env production",
+    "test": "node --test test/workerLogic.test.js"
+  },
+  "devDependencies": {
+    "wrangler": "^3.109.0"
+  }
+}

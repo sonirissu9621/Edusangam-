@@ -93,7 +93,7 @@
     },
     "PaymentTransaction": {
       "title": "PaymentTransaction",
-      "description": "Payment order & transaction record supporting Razorpay automated UPI QR and Admin-verified ledger.",
+      "description": "Payment order & transaction record supporting Cashfree PG (Cloudflare Worker verified) and Admin-verified UPI ledger.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -108,9 +108,10 @@
         "gatewayProvider": { "type": "string" },
         "gatewayReference": { "type": "string" },
         "paymentReference": { "type": "string" },
-        "razorpayOrderId": { "type": "string" },
-        "razorpayPaymentId": { "type": "string" },
-        "razorpayQrCodeId": { "type": "string" },
+        "cashfreeOrderId": { "type": "string" },
+        "cfPaymentId": { "type": "string" },
+        "paymentSessionId": { "type": "string" },
+        "cfEnvironment": { "type": "string", "enum": ["SANDBOX", "PRODUCTION"] },
         "qrCodeUrl": { "type": "string" },
         "upiIntentUrl": { "type": "string" },
         "status": { "type": "string", "enum": ["PENDING", "VERIFICATION_SUBMITTED", "VERIFIED", "SUCCESS", "FAILED", "EXPIRED", "CANCELLED"] },
@@ -226,7 +227,7 @@
     "/admins/{adminUid}": { "schema": { "$ref": "#/entities/AdminRecord" }, "description": "Authorized Super Admin registry" },
     "/study_materials/{materialId}": { "schema": { "$ref": "#/entities/StudyMaterial" }, "description": "Individual paid PDFs & free PYQs" },
     "/transactions/{transactionId}": { "schema": { "$ref": "#/entities/PaymentTransaction" }, "description": "Payment orders & verified transaction ledger" },
-    "/webhook_events/{eventId}": { "description": "Backend-only Razorpay webhook idempotency ledger" },
+    "/webhook_events/{eventId}": { "description": "Backend-only Cashfree webhook idempotency ledger" },
     "/app_config/{configId}": { "description": "Payment gateway, support contacts, and admin online presence" }
   }
 }

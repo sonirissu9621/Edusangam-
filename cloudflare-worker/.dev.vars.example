@@ -1,0 +1,16 @@
+# Local development secrets template for `wrangler dev`.
+# Copy to `.dev.vars` (ignored by Git — NEVER commit real secrets!) and fill in Sandbox credentials.
+
+CASHFREE_ENV=SANDBOX
+CASHFREE_API_VERSION=2023-08-01
+CASHFREE_APP_ID=YOUR_CASHFREE_SANDBOX_APP_ID
+CASHFREE_SECRET_KEY=YOUR_CASHFREE_SANDBOX_SECRET_KEY
+FIREBASE_PROJECT_ID=gen-lang-client-0346979795
+FIREBASE_DATABASE_ID=ai-studio-android-edusanga-5cc4b3a1-abb3-463a-b66b-24f276e4d982
+FIREBASE_CLIENT_EMAIL=firebase-adminsdk-xxxxx@gen-lang-client-0346979795.iam.gserviceaccount.com
+FIREBASE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\nREPLACE_WITH_SERVICE_ACCOUNT_PRIVATE_KEY\n-----END PRIVATE KEY-----\n"
+ALLOWED_ORIGINS=https://sonirissu9621.github.io
+WEBHOOK_MAX_SKEW_SECONDS=3600
+# Optional: set to "true" ONLY if your Firebase Service Account has Identity Toolkit viewer permission
+# to query Firebase Auth disabled/tokensValidAfterTimestamp in addition to Firestore accountStatus checks.
+FIREBASE_CHECK_REVOKED=false

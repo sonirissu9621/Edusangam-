@@ -18,6 +18,7 @@ import com.example.model.SupportContactConfig
 import com.example.model.UiState
 import com.example.model.University
 import com.example.model.UserPurchase
+import com.example.payment.PendingOrderResumePolicy
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -34,15 +35,16 @@ import java.io.File
 
 data class CheckoutUiState(
     val isProcessing: Boolean = false,
+    val isVerifyingBackend: Boolean = false,
     val activeTransactionId: String? = null,
     val paymentReference: String? = null,
-    val razorpayOrderId: String? = null,
-    val qrCodeUrl: String? = null,
-    val checkoutUrl: String? = null,
+    val cashfreeOrderId: String? = null,
+    val paymentSessionId: String? = null,
+    val cfEnvironment: String = "SANDBOX",
     val lastStatus: String? = null,
     val message: String? = null,
     val isError: Boolean = false,
-    val isAutomatedRazorpay: Boolean = false
+    val isCashfreeOrder: Boolean = false
 )
 
 sealed interface PdfReaderState {
@@ -143,8 +145,8 @@ class CatalogViewModel(
     /**
      * Initiates a unique individual PDF payment order.
      * - Restores an existing active PENDING order if the app closed mid-payment.
-     * - Uses Firebase Cloud Function `createPaymentOrder` when Razorpay automation is configured.
-     * - Otherwise uses live UPI / QR Scanner order tracking.
+     * - Uses Cloudflare Worker Cashfree PG backend when Cashfree automation is configured.
+     * - Otherwise uses live UPI / QR Scanner order tracking if enabled.
      * - NEVER fabricates or simulates a successful payment client-side!
      */
     fun initiatePdfCheckout(
@@ -155,68 +157,81 @@ class CatalogViewModel(
         onNavigateToStatus: (transactionId: String) -> Unit
     ) {
         viewModelScope.launch {
-            _checkoutState.update { it.copy(isProcessing = true, message = null, isError = false, checkoutUrl = null) }
+            _checkoutState.update {
+                it.copy(
+                    isProcessing = true,
+                    isVerifyingBackend = false,
+                    message = null,
+                    isError = false
+                )
+            }
 
-            // Restore recent PENDING order if app was closed mid-payment (unless retrying explicitly)
+            val cfg = gatewayConfig.value
+
+            // Restore recent PENDING order if app was closed mid-payment (unless retrying explicitly).
+            // Strictly uses the order's own persisted cfEnvironment (never unrelated Admin config).
             if (!forceNewOrder) {
                 val existingTxns = (myTransactions.value as? UiState.Success)?.data.orEmpty()
-                val resumable = existingTxns.firstOrNull {
-                    it.materialId == material.id && it.status == "PENDING"
-                }
-                if (resumable != null) {
+                val resumed = PendingOrderResumePolicy.resolveResumableOrder(
+                    transactions = existingTxns,
+                    materialId = material.id,
+                    cashfreeEnabled = cfg.cashfreeEnabled
+                )
+                if (resumed != null) {
+                    val resumable = resumed.transaction
                     _checkoutState.update {
                         it.copy(
                             isProcessing = false,
                             activeTransactionId = resumable.id,
                             paymentReference = resumable.paymentReference.ifBlank { null },
-                            razorpayOrderId = resumable.razorpayOrderId.ifBlank { null },
-                            qrCodeUrl = resumable.qrCodeUrl.ifBlank { null },
-                            checkoutUrl = resumable.upiIntentUrl.ifBlank { null },
+                            cashfreeOrderId = resumable.cashfreeOrderId.ifBlank { null },
+                            paymentSessionId = resumable.paymentSessionId.ifBlank { null },
+                            cfEnvironment = resumed.resolvedEnvironment.orEmpty(),
                             lastStatus = resumable.status,
-                            isAutomatedRazorpay = resumable.razorpayOrderId.isNotBlank(),
-                            message = "Restored your active payment order (${resumable.id}). Complete payment or check status below.",
+                            isCashfreeOrder = resumed.isCashfreeOrder,
+                            message = "Restored your active payment order (${resumable.id}). Checking latest backend status…",
                             isError = false
                         )
+                    }
+                    // On app restart/resume, proactively verify if Cashfree already settled the payment
+                    if (resumed.isCashfreeOrder && cfg.paymentWorkerBaseUrl.startsWith("https://")) {
+                        verifyCashfreePaymentOnBackend(resumable.id)
                     }
                     return@launch
                 }
             }
 
-            val cfg = gatewayConfig.value
-
-            // Automated Razorpay Cloud Function path (strictly backend-created orders & webhook verification)
-            if (cfg.razorpayEnabled && cfg.cloudFunctionsBaseUrl.isNotBlank() && commRepository != null) {
-                val rzpRes = commRepository.createAutomatedRazorpayOrder(
-                    cloudFunctionsBaseUrl = cfg.cloudFunctionsBaseUrl,
-                    materialId = material.id,
-                    subjectName = subjectName,
-                    programmeName = programmeName
+            // Cashfree PG via Cloudflare Worker (strictly backend-created orders & backend verification)
+            if (cfg.cashfreeEnabled && cfg.paymentWorkerBaseUrl.isNotBlank() && commRepository != null) {
+                val cfRes = commRepository.createCashfreeOrder(
+                    paymentWorkerBaseUrl = cfg.paymentWorkerBaseUrl,
+                    materialId = material.id
                 )
-                rzpRes.onSuccess { order ->
+                cfRes.onSuccess { order ->
                     _checkoutState.update {
                         it.copy(
                             isProcessing = false,
-                            activeTransactionId = order.transactionId,
+                            activeTransactionId = order.orderId,
                             paymentReference = order.paymentReference,
-                            razorpayOrderId = order.razorpayOrderId,
-                            qrCodeUrl = order.qrCodeUrl.ifBlank { null },
-                            checkoutUrl = order.upiIntentUrl.ifBlank { null },
+                            cashfreeOrderId = order.cfOrderId.ifBlank { null },
+                            paymentSessionId = order.paymentSessionId,
+                            cfEnvironment = order.cfEnvironment,
                             lastStatus = "PENDING",
-                            isAutomatedRazorpay = true,
-                            message = "Secure Razorpay UPI Order ${order.transactionId} created. Pay via UPI QR — your PDF will unlock automatically after backend webhook verification.",
+                            isCashfreeOrder = true,
+                            message = "Cashfree order ${order.orderId} ready (₹${order.amountInr}). Tap Pay Securely via Cashfree below — your PDF unlocks automatically after server-side verification.",
                             isError = false
                         )
                     }
                     return@launch
                 }.onFailure { err ->
-                    // If UPI manual fallback is NOT configured, show exact backend error (zero fake success!)
+                    // If manual UPI fallback is NOT configured, surface exact backend error (zero fake success!)
                     val hasUpiFallback = cfg.enabled && (cfg.upiMerchantHandle.isNotBlank() || cfg.qrImageBase64.isNotBlank())
                     if (!hasUpiFallback) {
                         _checkoutState.update {
                             it.copy(
                                 isProcessing = false,
                                 isError = true,
-                                message = err.localizedMessage ?: "Razorpay payment backend is not active yet."
+                                message = err.localizedMessage ?: "Cashfree payment backend is not active yet."
                             )
                         }
                         return@launch
@@ -230,7 +245,7 @@ class CatalogViewModel(
                     it.copy(
                         isProcessing = false,
                         isError = true,
-                        message = "Payment checkout is not activated yet. Configure Razorpay Cloud Functions or UPI ID / QR in Super Admin Settings."
+                        message = "Payment checkout is not activated yet. Configure Cashfree Cloudflare Worker or UPI ID / QR in Super Admin Settings."
                     )
                 }
                 return@launch
@@ -259,11 +274,95 @@ class CatalogViewModel(
                     isProcessing = false,
                     activeTransactionId = txnId,
                     lastStatus = "PENDING",
-                    isAutomatedRazorpay = false,
+                    isCashfreeOrder = false,
                     message = "Order $txnId generated. Scan the QR code or tap Pay via UPI App, then submit your 12-digit UTR number below.",
                     isError = false
                 )
             }
+        }
+    }
+
+    /**
+     * Triggered after Cashfree Android SDK invokes `onPaymentVerify(orderId)` OR when the user
+     * taps "Verify Payment Status".
+     * NEVER unlocks the PDF locally! Calls Cloudflare Worker `/api/payments/verify-order`,
+     * which independently queries Cashfree's server API and writes the Firestore purchase entitlement.
+     */
+    fun verifyCashfreePaymentOnBackend(orderId: String) {
+        val cleanOrderId = orderId.trim()
+        if (cleanOrderId.isBlank()) return
+        val workerUrl = gatewayConfig.value.paymentWorkerBaseUrl.trim()
+        if (workerUrl.isBlank() || commRepository == null) {
+            _checkoutState.update {
+                it.copy(
+                    isVerifyingBackend = false,
+                    isError = true,
+                    message = "Payment backend URL is not configured. Waiting for server webhook confirmation."
+                )
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _checkoutState.update {
+                it.copy(
+                    isVerifyingBackend = true,
+                    activeTransactionId = it.activeTransactionId ?: cleanOrderId,
+                    isError = false,
+                    message = "Confirming payment with Cashfree backend server…"
+                )
+            }
+            commRepository.verifyCashfreeOrder(workerUrl, cleanOrderId)
+                .onSuccess { result ->
+                    _checkoutState.update {
+                        it.copy(
+                            isVerifyingBackend = false,
+                            lastStatus = result.status,
+                            isError = result.status == "FAILED" || result.status == "EXPIRED",
+                            message = result.message.ifBlank {
+                                if (result.verified) {
+                                    "Payment verified on backend! Unlocking your PDF…"
+                                } else {
+                                    "Payment status: ${result.status}. Waiting for final backend confirmation."
+                                }
+                            }
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _checkoutState.update {
+                        it.copy(
+                            isVerifyingBackend = false,
+                            isError = true,
+                            message = err.localizedMessage
+                                ?: "Could not reach payment backend right now. If money was debited, tap Verify Payment Status again."
+                        )
+                    }
+                }
+        }
+    }
+
+    /**
+     * Records a client-side Cashfree SDK failure or user cancellation cleanly without unlocking any PDF.
+     */
+    fun onCashfreeSdkFailure(orderId: String, errorMessage: String) {
+        val cleanMsg = errorMessage.trim()
+        val isCancelled = cleanMsg.contains("cancel", ignoreCase = true) ||
+            cleanMsg.contains("dropped", ignoreCase = true) ||
+            cleanMsg.contains("aborted", ignoreCase = true)
+        _checkoutState.update {
+            it.copy(
+                isProcessing = false,
+                isVerifyingBackend = false,
+                activeTransactionId = it.activeTransactionId ?: orderId.ifBlank { null },
+                lastStatus = if (isCancelled) "CANCELLED" else it.lastStatus,
+                isError = true,
+                message = if (isCancelled) {
+                    "Cashfree checkout was cancelled. No PDF was unlocked. You can retry payment or tap Verify Payment Status if money was debited."
+                } else {
+                    "Cashfree checkout did not complete: ${cleanMsg.ifBlank { "Payment interrupted" }}. No PDF was unlocked. You can retry or tap Verify Payment Status if money was debited."
+                }
+            )
         }
     }
 

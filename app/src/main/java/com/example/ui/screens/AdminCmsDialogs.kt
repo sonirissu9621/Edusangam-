@@ -35,6 +35,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -823,8 +824,9 @@ fun AdminUpiPaymentConfigDialog(
         qrImageBase64: String,
         instructions: String,
         enabled: Boolean,
-        razorpayEnabled: Boolean,
-        razorpayKeyId: String,
+        cashfreeEnabled: Boolean,
+        cashfreeEnvironment: String,
+        paymentWorkerBaseUrl: String,
         cloudFunctionsBaseUrl: String
     ) -> Unit
 ) {
@@ -837,13 +839,18 @@ fun AdminUpiPaymentConfigDialog(
     var instructions by remember {
         mutableStateOf(
             current.paymentInstructions.ifBlank {
-                "Pay via any UPI app (GPay, PhonePe, Paytm, BHIM) or scan the QR code, then submit your 12-digit UTR number below."
+                "Complete your payment securely via Cashfree Payment Gateway. Your PDF unlocks automatically after backend verification."
             }
         )
     }
     var enabled by remember { mutableStateOf(current.enabled) }
-    var razorpayEnabled by remember { mutableStateOf(current.razorpayEnabled) }
-    var razorpayKeyId by remember { mutableStateOf(current.razorpayKeyId) }
+    var cashfreeEnabled by remember { mutableStateOf(current.cashfreeEnabled) }
+    var cashfreeEnvironment by remember {
+        mutableStateOf(
+            if (current.cashfreeEnvironment.equals("PRODUCTION", ignoreCase = true)) "PRODUCTION" else "SANDBOX"
+        )
+    }
+    var paymentWorkerBaseUrl by remember { mutableStateOf(current.paymentWorkerBaseUrl) }
     var cloudFunctionsBaseUrl by remember { mutableStateOf(current.cloudFunctionsBaseUrl) }
     var processingQr by remember { mutableStateOf(false) }
     var qrError by remember { mutableStateOf<String?>(null) }
@@ -872,14 +879,14 @@ fun AdminUpiPaymentConfigDialog(
         }
     }
 
-    val hasValidCloudFunctionsUrl = cloudFunctionsBaseUrl.trim().startsWith("https://")
+    val hasValidWorkerUrl = paymentWorkerBaseUrl.trim().startsWith("https://")
     val canSave = !processingQr &&
         (!enabled || upiHandle.trim().contains("@") || qrBase64.isNotBlank()) &&
-        (!razorpayEnabled || hasValidCloudFunctionsUrl)
+        (!cashfreeEnabled || hasValidWorkerUrl)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Payment & Razorpay Setup") },
+        title = { Text("Payment & Cashfree PG Setup") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -887,17 +894,70 @@ fun AdminUpiPaymentConfigDialog(
             ) {
                 Surface(color = GoldContainerLight, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        "Configure automated Razorpay UPI QR (recommended, backend webhook-verified) below, or enter your official UPI ID / QR scanner photo for manual admin-verified UPI payments.",
+                        "Configure automated Cashfree Payment Gateway via Cloudflare Worker (recommended, server-verified) below, or enter your official UPI ID / QR scanner photo for manual admin-verified UPI payments.",
                         style = MaterialTheme.typography.bodySmall,
                         color = NavyDeep,
                         modifier = Modifier.padding(10.dp)
                     )
                 }
 
+                Surface(color = SuccessContainer.copy(alpha = 0.55f), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Cashfree Payment Gateway (Cloudflare Worker)",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = NavyDeep
+                        )
+                        Text(
+                            text = "Keep CASHFREE_APP_ID & CASHFREE_SECRET_KEY ONLY inside Cloudflare Worker Secrets (`wrangler secret put`) — never enter credentials in this app.\n\nCashfree Dashboard Webhook URL:\n<Worker Base URL>/api/payments/webhook\nRequired Events:\n• PAYMENT_SUCCESS_WEBHOOK\n• PAYMENT_FAILED_WEBHOOK\n• PAYMENT_USER_DROPPED_WEBHOOK",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NavyDeep
+                        )
+                        SwitchRow("Enable Cashfree Payment Gateway", cashfreeEnabled) { cashfreeEnabled = it }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = cashfreeEnvironment == "SANDBOX",
+                                onClick = { cashfreeEnvironment = "SANDBOX" },
+                                label = { Text("SANDBOX (Test)") }
+                            )
+                            FilterChip(
+                                selected = cashfreeEnvironment == "PRODUCTION",
+                                onClick = { cashfreeEnvironment = "PRODUCTION" },
+                                label = { Text("PRODUCTION") }
+                            )
+                        }
+                        OutlinedTextField(
+                            value = paymentWorkerBaseUrl,
+                            onValueChange = { paymentWorkerBaseUrl = it },
+                            label = { Text("Cloudflare Worker Payment Base URL") },
+                            placeholder = { Text("https://edusangam-payment.<subdomain>.workers.dev") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("admin_payment_worker_url_input")
+                        )
+                    }
+                }
+
+                if (cashfreeEnabled && !hasValidWorkerUrl) {
+                    Text(
+                        text = "Enter your deployed HTTPS Cloudflare Worker Base URL (starting with https://) before enabling Cashfree Payment Gateway.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ErrorCrimson
+                    )
+                }
+
+                OutlinedTextField(
+                    value = cloudFunctionsBaseUrl,
+                    onValueChange = { cloudFunctionsBaseUrl = it },
+                    label = { Text("Firebase Cloud Functions URL (FCM Push)") },
+                    placeholder = { Text("https://asia-south1-gen-lang-client-0346979795.cloudfunctions.net") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("admin_cloud_functions_url_input")
+                )
+
                 OutlinedTextField(
                     value = merchant,
                     onValueChange = { merchant = it },
-                    label = { Text("Payee / Account Holder Name *") },
+                    label = { Text("Payee / Brand Name *") },
                     placeholder = { Text("e.g., EDUSANGAM") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -906,7 +966,7 @@ fun AdminUpiPaymentConfigDialog(
                 OutlinedTextField(
                     value = upiHandle,
                     onValueChange = { upiHandle = it },
-                    label = { Text("Official UPI ID (VPA)") },
+                    label = { Text("Manual Fallback UPI ID (Optional)") },
                     placeholder = { Text("e.g., rishabhsoni@okaxis or edusangam@ybl") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("admin_upi_id_input")
@@ -932,7 +992,7 @@ fun AdminUpiPaymentConfigDialog(
                     } else {
                         Icon(Icons.Default.UploadFile, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(if (qrBase64.isBlank()) "Upload QR Scanner Image (Optional)" else "Change QR Scanner Image")
+                        Text(if (qrBase64.isBlank()) "Upload Fallback QR Image (Optional)" else "Change Fallback QR Image")
                     }
                 }
 
@@ -975,51 +1035,11 @@ fun AdminUpiPaymentConfigDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                SwitchRow("Activate UPI & QR Payments", enabled) { enabled = it }
-
-                Surface(color = SuccessContainer.copy(alpha = 0.55f), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "Automated Razorpay UPI + Push Backend (Cloud Functions)",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = NavyDeep
-                        )
-                        Text(
-                            text = "Keep Razorpay Key Secret & Webhook Secret ONLY inside Firebase Functions Secrets — never enter secrets here.\n\nRazorpay Dashboard Webhook URL:\n<Cloud Functions Base URL>/razorpayWebhook\nRequired Webhook Events:\n• qr_code.credited (UPI QR instant unlock)\n• payment.captured\n• order.paid\n• payment.failed\n• qr_code.closed",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = NavyDeep
-                        )
-                        SwitchRow("Enable Razorpay Automated UPI QR", razorpayEnabled) { razorpayEnabled = it }
-                        OutlinedTextField(
-                            value = razorpayKeyId,
-                            onValueChange = { razorpayKeyId = it },
-                            label = { Text("Razorpay Public Key ID (Optional)") },
-                            placeholder = { Text("e.g., rzp_test_xxxx (Sandbox) or rzp_live_xxxx") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = cloudFunctionsBaseUrl,
-                            onValueChange = { cloudFunctionsBaseUrl = it },
-                            label = { Text("Cloud Functions Base URL") },
-                            placeholder = { Text("https://asia-south1-gen-lang-client-0346979795.cloudfunctions.net") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("admin_cloud_functions_url_input")
-                        )
-                    }
-                }
-
-                if (razorpayEnabled && !hasValidCloudFunctionsUrl) {
-                    Text(
-                        text = "Enter your deployed HTTPS Cloud Functions Base URL (starting with https://) before enabling automated Razorpay UPI QR.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ErrorCrimson
-                    )
-                }
+                SwitchRow("Activate Manual UPI & QR Fallback", enabled) { enabled = it }
 
                 if (enabled && !upiHandle.trim().contains("@") && qrBase64.isBlank()) {
                     Text(
-                        text = "Enter a valid UPI ID (with @) or upload a QR scanner photo to activate manual UPI.",
+                        text = "Enter a valid UPI ID (with @) or upload a QR scanner photo to activate manual UPI fallback.",
                         style = MaterialTheme.typography.bodySmall,
                         color = ErrorCrimson
                     )
@@ -1035,8 +1055,9 @@ fun AdminUpiPaymentConfigDialog(
                         qrBase64,
                         instructions,
                         enabled,
-                        razorpayEnabled,
-                        razorpayKeyId,
+                        cashfreeEnabled,
+                        cashfreeEnvironment,
+                        paymentWorkerBaseUrl,
                         cloudFunctionsBaseUrl
                     )
                 },

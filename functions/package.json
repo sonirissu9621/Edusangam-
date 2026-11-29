@@ -1,6 +1,6 @@
 {
   "name": "edusangam-functions",
-  "description": "EDUSANGAM Firebase Cloud Functions for automated Razorpay UPI/QR payments, webhook verification, PDF unlocking, FCM broadcasts, and Live Chat alerts.",
+  "description": "EDUSANGAM Firebase Cloud Functions for FCM push broadcasts, Live Chat real-time alerts, and Firestore maintenance scripts.",
   "engines": {
     "node": "20"
   },

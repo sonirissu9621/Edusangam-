@@ -1536,25 +1536,32 @@ class EduSangamRepository(
         qrImageBase64: String,
         paymentInstructions: String,
         enabled: Boolean,
-        razorpayEnabled: Boolean = false,
-        razorpayKeyId: String = "",
+        cashfreeEnabled: Boolean = false,
+        cashfreeEnvironment: String = "SANDBOX",
+        paymentWorkerBaseUrl: String = "",
         cloudFunctionsBaseUrl: String = ""
     ): Result<Unit> {
         val path = "app_config/${EduSangamConstants.PAYMENT_CONFIG_DOC_ID}"
         return try {
             requireUserId()
+            val normalizedEnv = if (cashfreeEnvironment.equals("PRODUCTION", ignoreCase = true)) {
+                "PRODUCTION"
+            } else {
+                "SANDBOX"
+            }
             val payload = mapOf(
-                "providerName" to if (razorpayEnabled) "Razorpay UPI + QR" else "UPI & QR Scanner",
+                "providerName" to if (cashfreeEnabled) "Cashfree PG" else "UPI & QR Scanner",
                 "merchantName" to merchantName.trim().ifBlank { "EDUSANGAM" }.take(120),
-                "publicKeyId" to razorpayKeyId.trim().take(160),
+                "publicKeyId" to "",
                 "orderCreationUrl" to "",
                 "verificationApiUrl" to "",
                 "upiMerchantHandle" to upiMerchantHandle.trim().take(120),
                 "qrImageBase64" to qrImageBase64.trim().take(340_000),
                 "paymentInstructions" to paymentInstructions.trim().take(400),
-                "razorpayEnabled" to razorpayEnabled,
-                "razorpayKeyId" to razorpayKeyId.trim().take(160),
-                "cloudFunctionsBaseUrl" to cloudFunctionsBaseUrl.trim().take(400),
+                "cashfreeEnabled" to cashfreeEnabled,
+                "cashfreeEnvironment" to normalizedEnv,
+                "paymentWorkerBaseUrl" to paymentWorkerBaseUrl.trim().trimEnd('/').take(400),
+                "cloudFunctionsBaseUrl" to cloudFunctionsBaseUrl.trim().trimEnd('/').take(400),
                 "currency" to "INR",
                 "enabled" to enabled,
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -1746,7 +1753,7 @@ class EduSangamRepository(
                     "subjectName" to txn.subjectName.take(160),
                     "programmeName" to txn.programmeName.take(160),
                     "transactionId" to txn.id,
-                    "gatewayPaymentId" to txn.gatewayReference.ifBlank { txn.razorpayPaymentId }.take(160),
+                    "gatewayPaymentId" to txn.gatewayReference.ifBlank { txn.cfPaymentId }.take(160),
                     "amountInr" to txn.amountInr,
                     "amount" to txn.amountInr,
                     "currency" to txn.currency.ifBlank { "INR" },

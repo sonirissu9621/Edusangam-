@@ -17,4 +17,9 @@ local.properties
 .env
 debug.keystore
 *-debug.log
-
+.dev.vars
+cloudflare-worker/.dev.vars
+cloudflare-worker/.wrangler/
+cloudflare-worker/node_modules/
+*-firebase-adminsdk-*.json
+*.pem

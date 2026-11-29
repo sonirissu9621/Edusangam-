@@ -247,7 +247,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'userId', 'userEmail', 'productId', 'materialId', 'materialTitle', 'subjectName', 'programmeName',
           'amountInr', 'currency', 'gatewayProvider', 'gatewayReference', 'paymentReference',
-          'razorpayOrderId', 'razorpayPaymentId', 'razorpayQrCodeId', 'qrCodeUrl', 'upiIntentUrl',
+          'cashfreeOrderId', 'cfPaymentId', 'paymentSessionId', 'cfEnvironment', 'qrCodeUrl', 'upiIntentUrl',
           'status', 'failureReason', 'expiresAt', 'verifiedAt', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.userId) &&
@@ -262,9 +262,10 @@ service cloud.firestore {
         data.gatewayProvider is string && data.gatewayProvider.size() >= 1 && data.gatewayProvider.size() <= 80 &&
         isOptionalString(data, 'gatewayReference', 160) &&
         isOptionalString(data, 'paymentReference', 160) &&
-        isOptionalString(data, 'razorpayOrderId', 160) &&
-        isOptionalString(data, 'razorpayPaymentId', 160) &&
-        isOptionalString(data, 'razorpayQrCodeId', 160) &&
+        isOptionalString(data, 'cashfreeOrderId', 160) &&
+        isOptionalString(data, 'cfPaymentId', 160) &&
+        isOptionalString(data, 'paymentSessionId', 400) &&
+        (!('cfEnvironment' in data) || data.cfEnvironment in ['SANDBOX', 'PRODUCTION']) &&
         isOptionalString(data, 'qrCodeUrl', 500) &&
         isOptionalString(data, 'upiIntentUrl', 500) &&
         data.status in ['PENDING', 'VERIFICATION_SUBMITTED', 'VERIFIED', 'SUCCESS', 'FAILED', 'EXPIRED', 'CANCELLED'] &&
@@ -280,7 +281,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'providerName', 'merchantName', 'publicKeyId', 'orderCreationUrl',
           'verificationApiUrl', 'upiMerchantHandle', 'qrImageBase64', 'paymentInstructions',
-          'razorpayEnabled', 'razorpayKeyId', 'cloudFunctionsBaseUrl',
+          'cashfreeEnabled', 'cashfreeEnvironment', 'paymentWorkerBaseUrl', 'cloudFunctionsBaseUrl',
           'currency', 'enabled', 'updatedAt'
         ]) &&
         data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 80 &&
@@ -291,8 +292,9 @@ service cloud.firestore {
         isOptionalString(data, 'upiMerchantHandle', 120) &&
         isOptionalString(data, 'qrImageBase64', 350000) &&
         isOptionalString(data, 'paymentInstructions', 400) &&
-        (!('razorpayEnabled' in data) || data.razorpayEnabled is bool) &&
-        isOptionalString(data, 'razorpayKeyId', 160) &&
+        (!('cashfreeEnabled' in data) || data.cashfreeEnabled is bool) &&
+        (!('cashfreeEnvironment' in data) || data.cashfreeEnvironment in ['SANDBOX', 'PRODUCTION']) &&
+        isOptionalString(data, 'paymentWorkerBaseUrl', 400) &&
         isOptionalString(data, 'cloudFunctionsBaseUrl', 400) &&
         data.currency is string && data.currency.size() >= 2 && data.currency.size() <= 10 &&
         data.enabled is bool &&
@@ -755,12 +757,15 @@ service cloud.firestore {
         incoming().userId == request.auth.uid &&
         incoming().status == 'PENDING' &&
         !('verifiedAt' in incoming()) &&
-        !('razorpayPaymentId' in incoming()) &&
+        !('cfPaymentId' in incoming()) &&
+        !('cashfreeOrderId' in incoming()) &&
+        !('paymentSessionId' in incoming()) &&
+        !('cfEnvironment' in incoming()) &&
         exists(/databases/$(database)/documents/study_materials/$(incoming().materialId));
 
       // Action-based update: Students can ONLY submit gateway reference or cancel while PENDING;
       // Terminal states (VERIFIED, SUCCESS, FAILED, EXPIRED, CANCELLED) are locked for non-admins.
-      // Only Admin or trusted Cloud Functions (Admin SDK) can mark VERIFIED/SUCCESS/FAILED/EXPIRED.
+      // Only Admin or trusted Cloudflare Worker backend (Service Account) can mark VERIFIED/SUCCESS/FAILED/EXPIRED.
       allow update: if isSignedIn() && isValidId(transactionId) &&
         isValidTransaction(incoming()) &&
         incoming().userId == existing().userId &&
