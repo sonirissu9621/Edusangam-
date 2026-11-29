@@ -130,7 +130,7 @@ fun EduSangamApp(
     val deviceIdentity = remember(context) { DeviceSecurityManager.resolveDeviceIdentity(context) }
     val resolvedAuth = remember(auth, context) {
         auth ?: runCatching {
-            if (FirebaseApp.getApps(context).isNotEmpty()) Firebase.auth else null
+            if (AuthManager.ensureFirebaseInitialized(context)) Firebase.auth else null
         }.getOrNull()
     }
 

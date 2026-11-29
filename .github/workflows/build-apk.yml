@@ -22,13 +22,32 @@ jobs:
           yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses || true
           "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0" || true
 
-      - name: Restore optional Firebase google-services.json from secret
+      - name: Restore and verify Firebase google-services.json
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON" ] && [ ! -f app/google-services.json ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          if [ ! -s app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            TRIMMED="$(printf '%s' "$GOOGLE_SERVICES_JSON" | sed 's/^[[:space:]]*//')"
+            case "$TRIMMED" in
+              \{*)
+                printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+                echo "Restored app/google-services.json from raw GOOGLE_SERVICES_JSON secret"
+                ;;
+              *)
+                printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]' | base64 -d > app/google-services.json
+                echo "Restored app/google-services.json from base64 GOOGLE_SERVICES_JSON secret"
+                ;;
+            esac
           fi
+          if [ ! -s app/google-services.json ]; then
+            echo "::error::Missing app/google-services.json! Add GitHub Actions secret GOOGLE_SERVICES_JSON (full contents of app/google-services.json) or commit app/google-services.json so Google Sign-In works."
+            exit 1
+          fi
+          if ! grep -q "com.aistudio.edusangam.kqxvmr" app/google-services.json; then
+            echo "::error::app/google-services.json does not contain package com.aistudio.edusangam.kqxvmr!"
+            exit 1
+          fi
+          echo "Verified app/google-services.json for com.aistudio.edusangam.kqxvmr"
 
       - name: Prepare debug keystore for signing
         env:
