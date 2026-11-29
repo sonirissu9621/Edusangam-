@@ -40,7 +40,7 @@ data class CheckoutUiState(
     val paymentReference: String? = null,
     val cashfreeOrderId: String? = null,
     val paymentSessionId: String? = null,
-    val cfEnvironment: String = "SANDBOX",
+    val cfEnvironment: String = "",
     val lastStatus: String? = null,
     val message: String? = null,
     val isError: Boolean = false,
@@ -194,7 +194,7 @@ class CatalogViewModel(
                         )
                     }
                     // On app restart/resume, proactively verify if Cashfree already settled the payment
-                    if (resumed.isCashfreeOrder && cfg.paymentWorkerBaseUrl.startsWith("https://")) {
+                    if (resumed.isCashfreeOrder && cfg.effectivePaymentWorkerUrl.startsWith("https://")) {
                         verifyCashfreePaymentOnBackend(resumable.id)
                     }
                     return@launch
@@ -202,9 +202,10 @@ class CatalogViewModel(
             }
 
             // Cashfree PG via Cloudflare Worker (strictly backend-created orders & backend verification)
-            if (cfg.cashfreeEnabled && cfg.paymentWorkerBaseUrl.isNotBlank() && commRepository != null) {
+            val effectiveWorkerUrl = cfg.effectivePaymentWorkerUrl
+            if (cfg.cashfreeEnabled && effectiveWorkerUrl.startsWith("https://") && commRepository != null) {
                 val cfRes = commRepository.createCashfreeOrder(
-                    paymentWorkerBaseUrl = cfg.paymentWorkerBaseUrl,
+                    paymentWorkerBaseUrl = effectiveWorkerUrl,
                     materialId = material.id
                 )
                 cfRes.onSuccess { order ->
@@ -291,8 +292,8 @@ class CatalogViewModel(
     fun verifyCashfreePaymentOnBackend(orderId: String) {
         val cleanOrderId = orderId.trim()
         if (cleanOrderId.isBlank()) return
-        val workerUrl = gatewayConfig.value.paymentWorkerBaseUrl.trim()
-        if (workerUrl.isBlank() || commRepository == null) {
+        val workerUrl = gatewayConfig.value.effectivePaymentWorkerUrl
+        if (!workerUrl.startsWith("https://") || commRepository == null) {
             _checkoutState.update {
                 it.copy(
                     isVerifyingBackend = false,

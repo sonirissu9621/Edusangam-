@@ -330,7 +330,7 @@ fun CheckoutScreen(
 
     val hasUpiId = gatewayConfig.upiMerchantHandle.isNotBlank()
     val hasCustomQr = gatewayConfig.qrImageBase64.isNotBlank()
-    val isCashfreeActive = gatewayConfig.cashfreeEnabled && gatewayConfig.paymentWorkerBaseUrl.startsWith("https://")
+    val isCashfreeActive = gatewayConfig.cashfreeEnabled && gatewayConfig.effectivePaymentWorkerUrl.startsWith("https://")
     val isCheckoutReady = isCashfreeActive || (gatewayConfig.enabled && (hasUpiId || hasCustomQr))
 
     // Default to Exact-Amount Dynamic UPI QR whenever UPI ID is set so exact ₹ price auto-fills on scan!
@@ -432,7 +432,7 @@ fun CheckoutScreen(
                 }
             }
 
-            if (alreadyOwned || activeTransaction?.isSuccessful == true) {
+            if (alreadyOwned) {
                 Surface(color = SuccessContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
@@ -442,7 +442,7 @@ fun CheckoutScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Your purchase of '${material.title}' is verified on the backend. Tap below to open it immediately inside EDUSANGAM.",
+                            text = "Your purchase of '${material.title}' is verified on the backend and recorded in Firestore. Tap below to open it immediately inside EDUSANGAM.",
                             style = MaterialTheme.typography.bodySmall,
                             color = NavyDeep
                         )
@@ -460,6 +460,35 @@ fun CheckoutScreen(
                             modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
                         ) {
                             Text("Go to My Library")
+                        }
+                    }
+                }
+                return@Column
+            }
+
+            if (activeTransaction?.isSuccessful == true) {
+                Surface(color = IceBlueMist, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = RoyalBluePrimary, strokeWidth = 2.dp)
+                            Text(
+                                text = "Payment Verified — Syncing Library Access…",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = NavyDeep,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = "Backend payment verification succeeded. Waiting for your Firestore purchase entitlement to sync before unlocking '${material.title}'.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NavyDeep
+                        )
+                        OutlinedButton(
+                            onClick = { onVerifyCashfreeOrder(activeTransaction.id) },
+                            enabled = !checkoutState.isVerifyingBackend,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) {
+                            Text("Refresh Verification Status")
                         }
                     }
                 }
@@ -538,7 +567,7 @@ fun CheckoutScreen(
                     ) {
                         Text(
                             text = if (isCashfreeActive) {
-                                "Backend-Verified Unlock: Orders are created & verified strictly on EduSangam's Cloudflare Worker + Cashfree PG server (${gatewayConfig.cashfreeEnvironment})."
+                                "Backend-Verified Unlock: Orders are created & verified strictly on EduSangam's Cloudflare Worker + Cashfree PG server (${gatewayConfig.effectiveCashfreeEnvironment})."
                             } else {
                                 "Supported Apps: GPay • PhonePe • Paytm • BHIM • Any UPI App"
                             },
@@ -991,6 +1020,7 @@ fun CheckoutScreen(
 fun PaymentStatusScreen(
     transactionId: String,
     transaction: PaymentTransaction?,
+    isPurchaseUnlocked: Boolean = false,
     isSubmittingUtr: Boolean = false,
     utrErrorMessage: String? = null,
     onSubmitPendingUtr: ((String) -> Unit)? = null,
@@ -1008,13 +1038,23 @@ fun PaymentStatusScreen(
         transaction?.paymentSessionId?.isNotBlank() == true ||
         transaction?.gatewayProvider?.contains("Cashfree", ignoreCase = true) == true
     val (icon, bg, fg, heading, subtitle) = when (status) {
-        "VERIFIED", "SUCCESS" -> StatusVisuals(
-            Icons.Default.CheckCircle,
-            SuccessContainer,
-            SuccessGreen,
-            "Payment Successful & PDF Unlocked!",
-            "Your individual PDF license has been verified on the backend and added to My Purchases & My Library."
-        )
+        "VERIFIED", "SUCCESS" -> if (isPurchaseUnlocked) {
+            StatusVisuals(
+                Icons.Default.CheckCircle,
+                SuccessContainer,
+                SuccessGreen,
+                "Payment Successful & PDF Unlocked!",
+                "Your individual PDF license has been verified on the backend and added to My Purchases & My Library."
+            )
+        } else {
+            StatusVisuals(
+                Icons.Default.HourglassTop,
+                IceBlueMist,
+                RoyalBluePrimary,
+                "Payment Verified — Syncing Purchase Access",
+                "Backend verification succeeded. Waiting for Firestore purchase entitlement confirmation before unlocking this PDF."
+            )
+        }
         "EXPIRED" -> StatusVisuals(
             Icons.Default.Error,
             WarningContainer,
@@ -1172,7 +1212,7 @@ fun PaymentStatusScreen(
                 }
             }
 
-            if ((status == "VERIFIED" || status == "SUCCESS") && transaction != null) {
+            if ((status == "VERIFIED" || status == "SUCCESS") && transaction != null && isPurchaseUnlocked) {
                 Button(
                     onClick = { onOpenPdfReader(transaction.materialId) },
                     modifier = Modifier
@@ -1184,6 +1224,14 @@ fun PaymentStatusScreen(
                     Icon(Icons.Default.MenuBook, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text("Open Unlocked PDF Now")
+                }
+            } else if ((status == "VERIFIED" || status == "SUCCESS") && transaction != null && isCashfreeTxn && onVerifyCashfreeStatus != null) {
+                OutlinedButton(
+                    onClick = { onVerifyCashfreeStatus(transactionId) },
+                    enabled = !isSubmittingUtr,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) {
+                    Text("Refresh Purchase Entitlement")
                 }
             } else if ((status == "FAILED" || status == "EXPIRED" || status == "CANCELLED") &&
                 transaction != null && onRetryPayment != null

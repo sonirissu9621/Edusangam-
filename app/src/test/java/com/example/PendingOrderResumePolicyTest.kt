@@ -1,6 +1,9 @@
 package com.example
 
+import com.example.model.EduSangamConstants
+import com.example.model.PaymentGatewayConfig
 import com.example.model.PaymentTransaction
+import com.example.model.UserPurchase
 import com.example.payment.PendingOrderResumePolicy
 import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
@@ -124,5 +127,45 @@ class PendingOrderResumePolicyTest {
         assertTrue(PaymentTransaction(status = "FAILED").isFailedLike)
         assertTrue(PaymentTransaction(status = "CANCELLED").isFailedLike)
         assertTrue(PaymentTransaction(status = "EXPIRED").isFailedLike)
+    }
+
+    @Test
+    fun paymentGatewayConfig_defaultsToDeployedProductionCloudflareWorker() {
+        val cfg = PaymentGatewayConfig()
+        assertTrue(cfg.cashfreeEnabled)
+        assertEquals("PRODUCTION", cfg.effectiveCashfreeEnvironment)
+        assertEquals(
+            "https://edusangam-payment.rishabhsoni9621.workers.dev",
+            cfg.effectivePaymentWorkerUrl
+        )
+        assertEquals(
+            EduSangamConstants.DEFAULT_PAYMENT_WORKER_BASE_URL,
+            cfg.effectivePaymentWorkerUrl
+        )
+    }
+
+    @Test
+    fun paymentGatewayConfig_rejectsBlankOrHttpUrlAndTrimsCustomHttpsUrl() {
+        assertEquals(
+            "https://edusangam-payment.rishabhsoni9621.workers.dev",
+            PaymentGatewayConfig(paymentWorkerBaseUrl = "").effectivePaymentWorkerUrl
+        )
+        assertEquals(
+            "https://edusangam-payment.rishabhsoni9621.workers.dev",
+            PaymentGatewayConfig(paymentWorkerBaseUrl = "http://insecure.example.com").effectivePaymentWorkerUrl
+        )
+        assertEquals(
+            "https://custom-worker.example.workers.dev",
+            PaymentGatewayConfig(paymentWorkerBaseUrl = "  https://custom-worker.example.workers.dev/  ").effectivePaymentWorkerUrl
+        )
+    }
+
+    @Test
+    fun userPurchase_isVerifiedPurchase_onlyWhenPaymentStatusIsSuccess() {
+        assertTrue(UserPurchase(paymentStatus = "SUCCESS").isVerifiedPurchase)
+        assertFalse(UserPurchase(paymentStatus = "PENDING").isVerifiedPurchase)
+        assertFalse(UserPurchase(paymentStatus = "FAILED").isVerifiedPurchase)
+        assertFalse(UserPurchase(paymentStatus = "REVOKED").isVerifiedPurchase)
+        assertFalse(UserPurchase(paymentStatus = "").isVerifiedPurchase)
     }
 }

@@ -1536,19 +1536,21 @@ class EduSangamRepository(
         qrImageBase64: String,
         paymentInstructions: String,
         enabled: Boolean,
-        cashfreeEnabled: Boolean = false,
-        cashfreeEnvironment: String = "SANDBOX",
-        paymentWorkerBaseUrl: String = "",
+        cashfreeEnabled: Boolean = true,
+        cashfreeEnvironment: String = EduSangamConstants.DEFAULT_CASHFREE_ENVIRONMENT,
+        paymentWorkerBaseUrl: String = EduSangamConstants.DEFAULT_PAYMENT_WORKER_BASE_URL,
         cloudFunctionsBaseUrl: String = ""
     ): Result<Unit> {
         val path = "app_config/${EduSangamConstants.PAYMENT_CONFIG_DOC_ID}"
         return try {
             requireUserId()
-            val normalizedEnv = if (cashfreeEnvironment.equals("PRODUCTION", ignoreCase = true)) {
-                "PRODUCTION"
-            } else {
+            val normalizedEnv = if (cashfreeEnvironment.equals("SANDBOX", ignoreCase = true)) {
                 "SANDBOX"
+            } else {
+                "PRODUCTION"
             }
+            val cleanedWorkerUrl = paymentWorkerBaseUrl.trim().trimEnd('/').take(400)
+                .ifBlank { EduSangamConstants.DEFAULT_PAYMENT_WORKER_BASE_URL }
             val payload = mapOf(
                 "providerName" to if (cashfreeEnabled) "Cashfree PG" else "UPI & QR Scanner",
                 "merchantName" to merchantName.trim().ifBlank { "EDUSANGAM" }.take(120),
@@ -1560,7 +1562,7 @@ class EduSangamRepository(
                 "paymentInstructions" to paymentInstructions.trim().take(400),
                 "cashfreeEnabled" to cashfreeEnabled,
                 "cashfreeEnvironment" to normalizedEnv,
-                "paymentWorkerBaseUrl" to paymentWorkerBaseUrl.trim().trimEnd('/').take(400),
+                "paymentWorkerBaseUrl" to cleanedWorkerUrl,
                 "cloudFunctionsBaseUrl" to cloudFunctionsBaseUrl.trim().trimEnd('/').take(400),
                 "currency" to "INR",
                 "enabled" to enabled,

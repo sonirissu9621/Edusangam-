@@ -293,9 +293,9 @@ class AdminViewModel(
         qrImageBase64: String,
         paymentInstructions: String,
         enabled: Boolean,
-        cashfreeEnabled: Boolean = false,
-        cashfreeEnvironment: String = "SANDBOX",
-        paymentWorkerBaseUrl: String = "",
+        cashfreeEnabled: Boolean = true,
+        cashfreeEnvironment: String = com.example.model.EduSangamConstants.DEFAULT_CASHFREE_ENVIRONMENT,
+        paymentWorkerBaseUrl: String = com.example.model.EduSangamConstants.DEFAULT_PAYMENT_WORKER_BASE_URL,
         cloudFunctionsBaseUrl: String = ""
     ) = runAdminTask("Payment & Cashfree settings saved.") {
         repository.savePaymentGatewayConfig(

@@ -1262,7 +1262,8 @@ private fun AdminPaymentsTab(
         }
 
         item(key = "payments_upi_card") {
-            val isCashfreeReady = gatewayConfig.cashfreeEnabled && gatewayConfig.paymentWorkerBaseUrl.startsWith("https://")
+            val effectiveWorkerUrl = gatewayConfig.effectivePaymentWorkerUrl
+            val isCashfreeReady = gatewayConfig.cashfreeEnabled && effectiveWorkerUrl.startsWith("https://")
             val isReady = isCashfreeReady ||
                 (gatewayConfig.enabled && (gatewayConfig.upiMerchantHandle.isNotBlank() || gatewayConfig.qrImageBase64.isNotBlank()))
             Card(
@@ -1282,7 +1283,7 @@ private fun AdminPaymentsTab(
                         Text("Payment & Cashfree PG Settings", style = MaterialTheme.typography.titleMedium, color = PureWhite)
                         StatusPill(
                             text = when {
-                                isCashfreeReady -> "CASHFREE ${gatewayConfig.cashfreeEnvironment}"
+                                isCashfreeReady -> "CASHFREE ${gatewayConfig.effectiveCashfreeEnvironment}"
                                 isReady -> "UPI ACTIVE"
                                 else -> "SETUP NEEDED"
                             },
@@ -1291,7 +1292,7 @@ private fun AdminPaymentsTab(
                         )
                     }
                     Text(
-                        text = "Cashfree Worker: ${gatewayConfig.paymentWorkerBaseUrl.ifBlank { "Not configured yet (deploy /cloudflare-worker)" }}",
+                        text = "Cashfree Worker: $effectiveWorkerUrl",
                         style = MaterialTheme.typography.bodySmall,
                         color = GoldLight
                     )

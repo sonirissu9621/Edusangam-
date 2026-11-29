@@ -1000,9 +1000,11 @@ private fun VerifiedMainAppNavigation(
             ) { entry ->
                 val txnId = entry.arguments?.getString("transactionId").orEmpty()
                 val txn = transactions.firstOrNull { it.id == txnId }
+                val isPurchaseUnlocked = txn != null && ownedMaterialIds.contains(txn.materialId)
                 PaymentStatusScreen(
                     transactionId = txnId,
                     transaction = txn,
+                    isPurchaseUnlocked = isPurchaseUnlocked,
                     isSubmittingUtr = checkoutState.isProcessing || checkoutState.isVerifyingBackend,
                     utrErrorMessage = if (checkoutState.isError) checkoutState.message else null,
                     onSubmitPendingUtr = { ref ->

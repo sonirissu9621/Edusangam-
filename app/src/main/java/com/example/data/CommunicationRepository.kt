@@ -651,14 +651,15 @@ class CommunicationRepository(
      * Never simulates or fakes a successful payment!
      */
     suspend fun createCashfreeOrder(
-        paymentWorkerBaseUrl: String,
+        paymentWorkerBaseUrl: String = EduSangamConstants.DEFAULT_PAYMENT_WORKER_BASE_URL,
         materialId: String
     ): Result<CashfreeBackendOrderResult> = withContext(Dispatchers.IO) {
         try {
             val baseUrl = paymentWorkerBaseUrl.trim().trimEnd('/')
+                .ifBlank { EduSangamConstants.DEFAULT_PAYMENT_WORKER_BASE_URL }
             if (!baseUrl.startsWith("https://")) {
                 return@withContext Result.failure(
-                    IllegalStateException("Cloudflare Worker Payment URL is not configured yet for Cashfree checkout.")
+                    IllegalStateException("Cloudflare Worker Payment URL must use HTTPS for Cashfree checkout.")
                 )
             }
             val idToken = auth.currentUser?.getIdToken(true)?.await()?.token
@@ -670,6 +671,7 @@ class CommunicationRepository(
             val request = Request.Builder()
                 .url("$baseUrl/api/payments/create-order")
                 .header("Authorization", "Bearer $idToken")
+                .header("Accept", "application/json")
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
 
@@ -720,14 +722,15 @@ class CommunicationRepository(
      * payment status strictly server-side with Cashfree's PG API before unlocking.
      */
     suspend fun verifyCashfreeOrder(
-        paymentWorkerBaseUrl: String,
+        paymentWorkerBaseUrl: String = EduSangamConstants.DEFAULT_PAYMENT_WORKER_BASE_URL,
         orderId: String
     ): Result<CashfreeVerificationResult> = withContext(Dispatchers.IO) {
         try {
             val baseUrl = paymentWorkerBaseUrl.trim().trimEnd('/')
+                .ifBlank { EduSangamConstants.DEFAULT_PAYMENT_WORKER_BASE_URL }
             if (!baseUrl.startsWith("https://")) {
                 return@withContext Result.failure(
-                    IllegalStateException("Cloudflare Worker Payment URL is not configured.")
+                    IllegalStateException("Cloudflare Worker Payment URL must use HTTPS.")
                 )
             }
             val idToken = auth.currentUser?.getIdToken(true)?.await()?.token
@@ -739,6 +742,7 @@ class CommunicationRepository(
             val request = Request.Builder()
                 .url("$baseUrl/api/payments/verify-order")
                 .header("Authorization", "Bearer $idToken")
+                .header("Accept", "application/json")
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
 

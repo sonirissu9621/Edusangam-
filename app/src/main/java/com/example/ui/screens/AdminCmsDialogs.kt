@@ -846,11 +846,9 @@ fun AdminUpiPaymentConfigDialog(
     var enabled by remember { mutableStateOf(current.enabled) }
     var cashfreeEnabled by remember { mutableStateOf(current.cashfreeEnabled) }
     var cashfreeEnvironment by remember {
-        mutableStateOf(
-            if (current.cashfreeEnvironment.equals("PRODUCTION", ignoreCase = true)) "PRODUCTION" else "SANDBOX"
-        )
+        mutableStateOf(current.effectiveCashfreeEnvironment)
     }
-    var paymentWorkerBaseUrl by remember { mutableStateOf(current.paymentWorkerBaseUrl) }
+    var paymentWorkerBaseUrl by remember { mutableStateOf(current.effectivePaymentWorkerUrl) }
     var cloudFunctionsBaseUrl by remember { mutableStateOf(current.cloudFunctionsBaseUrl) }
     var processingQr by remember { mutableStateOf(false) }
     var qrError by remember { mutableStateOf<String?>(null) }
@@ -909,7 +907,7 @@ fun AdminUpiPaymentConfigDialog(
                             color = NavyDeep
                         )
                         Text(
-                            text = "Keep CASHFREE_APP_ID & CASHFREE_SECRET_KEY ONLY inside Cloudflare Worker Secrets (`wrangler secret put`) — never enter credentials in this app.\n\nCashfree Dashboard Webhook URL:\n<Worker Base URL>/api/payments/webhook\nRequired Events:\n• PAYMENT_SUCCESS_WEBHOOK\n• PAYMENT_FAILED_WEBHOOK\n• PAYMENT_USER_DROPPED_WEBHOOK",
+                            text = "Keep CASHFREE_APP_ID & CASHFREE_SECRET_KEY ONLY inside Cloudflare Worker Secrets (`wrangler secret put`) — never enter credentials in this app.\n\nCashfree Dashboard Webhook URL:\n${paymentWorkerBaseUrl.trim().trimEnd('/').ifBlank { com.example.model.EduSangamConstants.DEFAULT_PAYMENT_WORKER_BASE_URL }}/api/payments/webhook\nRequired Events:\n• PAYMENT_SUCCESS_WEBHOOK\n• PAYMENT_FAILED_WEBHOOK\n• PAYMENT_USER_DROPPED_WEBHOOK",
                             style = MaterialTheme.typography.bodySmall,
                             color = NavyDeep
                         )
@@ -930,7 +928,7 @@ fun AdminUpiPaymentConfigDialog(
                             value = paymentWorkerBaseUrl,
                             onValueChange = { paymentWorkerBaseUrl = it },
                             label = { Text("Cloudflare Worker Payment Base URL") },
-                            placeholder = { Text("https://edusangam-payment.<subdomain>.workers.dev") },
+                            placeholder = { Text(com.example.model.EduSangamConstants.DEFAULT_PAYMENT_WORKER_BASE_URL) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().testTag("admin_payment_worker_url_input")
                         )

@@ -221,7 +221,7 @@ data class PaymentTransaction(
 @IgnoreExtraProperties
 data class PaymentGatewayConfig(
     @DocumentId val id: String = "",
-    val providerName: String = "UPI & QR Scanner",
+    val providerName: String = "Cashfree PG",
     val merchantName: String = "EDUSANGAM",
     val publicKeyId: String = "",
     val orderCreationUrl: String = "",
@@ -229,14 +229,31 @@ data class PaymentGatewayConfig(
     val upiMerchantHandle: String = "",
     val qrImageBase64: String = "",
     val paymentInstructions: String = "Complete your payment securely via Cashfree Payment Gateway (UPI, QR, or supported methods). Your PDF unlocks automatically after backend verification.",
-    val cashfreeEnabled: Boolean = false,
-    val cashfreeEnvironment: String = "SANDBOX",
-    val paymentWorkerBaseUrl: String = "",
+    val cashfreeEnabled: Boolean = true,
+    val cashfreeEnvironment: String = EduSangamConstants.DEFAULT_CASHFREE_ENVIRONMENT,
+    val paymentWorkerBaseUrl: String = EduSangamConstants.DEFAULT_PAYMENT_WORKER_BASE_URL,
     val cloudFunctionsBaseUrl: String = "",
     val currency: String = "INR",
     val enabled: Boolean = false,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val effectivePaymentWorkerUrl: String
+        get() {
+            val trimmed = paymentWorkerBaseUrl.trim().trimEnd('/')
+            return if (trimmed.startsWith("https://")) {
+                trimmed
+            } else {
+                EduSangamConstants.DEFAULT_PAYMENT_WORKER_BASE_URL
+            }
+        }
+
+    val effectiveCashfreeEnvironment: String
+        get() = if (cashfreeEnvironment.equals("SANDBOX", ignoreCase = true)) {
+            "SANDBOX"
+        } else {
+            "PRODUCTION"
+        }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -370,6 +387,8 @@ object EduSangamConstants {
     const val SUPPORT_CONFIG_DOC_ID = "support_contact"
     const val ADMIN_PRESENCE_DOC_ID = "admin_presence"
     const val GENERAL_PYQ_SUBJECT_ID = "general_pyq"
+    const val DEFAULT_PAYMENT_WORKER_BASE_URL = "https://edusangam-payment.rishabhsoni9621.workers.dev"
+    const val DEFAULT_CASHFREE_ENVIRONMENT = "PRODUCTION"
     const val COMING_SOON_TEXT = "Coming Soon – We're working hard to bring this programme to EDUSANGAM."
     const val DEVICE_MISMATCH_TEXT = "This account is already registered on another device. Only one device is allowed per account."
 }
