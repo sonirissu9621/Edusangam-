@@ -76,3 +76,4 @@ npx wrangler secret put FIREBASE_PRIVATE_KEY --env production
 npm run deploy:production
 ```
 Then configure the Production webhook URL in Cashfree's **Live Mode** Dashboard and switch Admin Payment Settings to **PRODUCTION**.
+Cloudflare automatic deployment setup.
