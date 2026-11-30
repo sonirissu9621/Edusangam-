@@ -4,6 +4,7 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -47,7 +48,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -81,6 +85,7 @@ import com.example.ui.navigation.Routes
 import com.example.ui.theme.BlueBorderSoft
 import com.example.ui.theme.BlueCanvasWhite
 import com.example.ui.theme.PureWhite
+import com.example.ui.theme.RoyalBlueBannerBrush
 import com.example.ui.theme.RoyalBlueDeep
 import com.example.ui.theme.RoyalBluePrimary
 import com.example.ui.theme.SkyBlueLight
@@ -169,15 +174,40 @@ fun EduSangamApp(
         }
     }
 
-    // Check GitHub Releases once on startup after splash finishes (silent on failure)
-    LaunchedEffect(splashDone) {
-        if (splashDone) {
-            appUpdateViewModel.checkOnStartupOnce()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val appUpdateUiState by appUpdateViewModel.uiState.collectAsStateWithLifecycle()
+
+    // Check GitHub Releases immediately on startup so blocking update gate activates right after splash
+    LaunchedEffect(Unit) {
+        appUpdateViewModel.checkOnStartupOnce()
+    }
+
+    // Re-check when returning to foreground (e.g., if opened offline earlier or a new release was published)
+    DisposableEffect(lifecycleOwner, splashDone) {
+        if (!splashDone) return@DisposableEffect onDispose {}
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                appUpdateViewModel.checkOnResumeIfNeeded()
+            }
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     if (!splashDone) {
         SplashScreen(onFinished = { splashDone = true })
+        return
+    }
+
+    // Hard lock: do not allow opening the app until the user completes the mandatory update from the popup
+    if (appUpdateUiState.isBlockingAppAccess) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(RoyalBlueBannerBrush)
+                .testTag("mandatory_update_blocker")
+        )
+        AppUpdateDialogHost(updateViewModel = appUpdateViewModel)
         return
     }
 

@@ -216,4 +216,32 @@ class AppUpdateVersionParserTest {
         assertFalse(optionalRelease!!.isMandatory)
         assertFalse(optionalRelease.releaseNotes.contains("mandatory:"))
     }
+
+    @Test
+    fun updateUiState_blocksAppAccessWheneverNewUpdateIsActive() {
+        val sampleRelease = com.example.update.AppUpdateRelease(
+            versionCode = 7L,
+            versionName = "2.3",
+            tagName = "v2.3",
+            releaseTitle = "EduSangam v2.3",
+            releaseNotes = "Important update",
+            apkDownloadUrl = "https://github.com/sonirissu9621/Edusangam-/releases/download/v2.3/app-debug.apk",
+            apkFileName = "app-debug.apk",
+            apkSizeBytes = 10_000_000L
+        )
+        val dummyFile = java.io.File("update.apk")
+
+        assertFalse(com.example.update.AppUpdateUiState.Hidden.isBlockingAppAccess)
+        assertFalse(com.example.update.AppUpdateUiState.CheckingManual.isBlockingAppAccess)
+        assertFalse(com.example.update.AppUpdateUiState.UpToDate("2.2", 6L).isBlockingAppAccess)
+        assertFalse(com.example.update.AppUpdateUiState.Error("2.2", 6L, "Offline", release = null).isBlockingAppAccess)
+
+        assertTrue(com.example.update.AppUpdateUiState.UpdateAvailable("2.2", 6L, sampleRelease).isBlockingAppAccess)
+        assertTrue(com.example.update.AppUpdateUiState.Downloading("2.2", 6L, sampleRelease, 100L, 1000L).isBlockingAppAccess)
+        assertTrue(com.example.update.AppUpdateUiState.Verifying("2.2", 6L, sampleRelease).isBlockingAppAccess)
+        assertTrue(com.example.update.AppUpdateUiState.InstallPermissionRequired("2.2", 6L, sampleRelease, dummyFile).isBlockingAppAccess)
+        assertTrue(com.example.update.AppUpdateUiState.ReadyToInstall("2.2", 6L, sampleRelease, dummyFile).isBlockingAppAccess)
+        assertTrue(com.example.update.AppUpdateUiState.InstallCancelled("2.2", 6L, sampleRelease, dummyFile).isBlockingAppAccess)
+        assertTrue(com.example.update.AppUpdateUiState.Error("2.2", 6L, "Download failed", release = sampleRelease).isBlockingAppAccess)
+    }
 }

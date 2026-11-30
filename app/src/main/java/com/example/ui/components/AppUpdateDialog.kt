@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.content.ActivityNotFoundException
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -80,6 +81,11 @@ fun AppUpdateDialogHost(
     updateViewModel: AppUpdateViewModel
 ) {
     val uiState by updateViewModel.uiState.collectAsStateWithLifecycle()
+
+    // Intercept system back button whenever an update is blocking app access
+    BackHandler(enabled = uiState.isBlockingAppAccess) {
+        // Strictly non-dismissible until the user completes the app update
+    }
 
     val unknownSourcesLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -175,44 +181,37 @@ fun AppUpdateDialogHost(
         }
 
         is AppUpdateUiState.UpdateAvailable -> {
-            val isMandatory = state.release.isMandatory
             BrandedUpdateDialogFrame(
-                dismissible = !isMandatory,
-                onDismiss = { if (!isMandatory) updateViewModel.dismissForLater() },
+                dismissible = false,
+                onDismiss = {},
                 currentVersionName = state.currentVersionName,
                 currentVersionCode = state.currentVersionCode,
                 release = state.release,
-                headerTitle = if (isMandatory) "Mandatory Update Required" else "New Update Available",
-                headerSubtitle = if (isMandatory) {
-                    "Please update EduSangam to the latest version to continue"
-                } else {
-                    "Get the latest features, improvements & security updates"
-                }
+                headerTitle = "Mandatory Update Required",
+                headerSubtitle = "Please update EduSangam to the latest version to continue"
             ) {
-                if (isMandatory) {
-                    Surface(
-                        color = GoldContainerLight,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                Surface(
+                    color = GoldContainerLight,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Security,
-                                contentDescription = null,
-                                tint = GoldDark,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = "This update is required to continue using EduSangam smoothly and securely.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = NavyDeep,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Default.Security,
+                            contentDescription = null,
+                            tint = GoldDark,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "This update is required to open and continue using EduSangam.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NavyDeep,
+                            fontWeight = FontWeight.Medium
+                        )
                     }
                 }
 
@@ -241,18 +240,6 @@ fun AppUpdateDialogHost(
                     Icon(Icons.Default.CloudDownload, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text("Update Now", fontWeight = FontWeight.Bold)
-                }
-
-                if (!isMandatory) {
-                    TextButton(
-                        onClick = { updateViewModel.dismissForLater() },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("update_later_button")
-                    ) {
-                        Text("Later", color = SlateTextSecondary, fontWeight = FontWeight.Medium)
-                    }
                 }
             }
         }
@@ -362,10 +349,9 @@ fun AppUpdateDialogHost(
         }
 
         is AppUpdateUiState.InstallPermissionRequired -> {
-            val isMandatory = state.release.isMandatory
             BrandedUpdateDialogFrame(
-                dismissible = !isMandatory,
-                onDismiss = { if (!isMandatory) updateViewModel.dismissForLater() },
+                dismissible = false,
+                onDismiss = {},
                 currentVersionName = state.currentVersionName,
                 currentVersionCode = state.currentVersionCode,
                 release = state.release,
@@ -419,23 +405,13 @@ fun AppUpdateDialogHost(
                     Spacer(Modifier.width(8.dp))
                     Text("Open Permission Settings", fontWeight = FontWeight.Bold)
                 }
-
-                if (!isMandatory) {
-                    TextButton(
-                        onClick = { updateViewModel.dismissForLater() },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) {
-                        Text("Later", color = SlateTextSecondary)
-                    }
-                }
             }
         }
 
         is AppUpdateUiState.ReadyToInstall -> {
-            val isMandatory = state.release.isMandatory
             BrandedUpdateDialogFrame(
-                dismissible = !isMandatory,
-                onDismiss = { if (!isMandatory) updateViewModel.onInstallerReturned() },
+                dismissible = false,
+                onDismiss = {},
                 currentVersionName = state.currentVersionName,
                 currentVersionCode = state.currentVersionCode,
                 release = state.release,
@@ -464,26 +440,17 @@ fun AppUpdateDialogHost(
         }
 
         is AppUpdateUiState.InstallCancelled -> {
-            val isMandatory = state.release.isMandatory
             BrandedUpdateDialogFrame(
-                dismissible = !isMandatory,
-                onDismiss = { if (!isMandatory) updateViewModel.dismissForLater() },
+                dismissible = false,
+                onDismiss = {},
                 currentVersionName = state.currentVersionName,
                 currentVersionCode = state.currentVersionCode,
                 release = state.release,
-                headerTitle = if (isMandatory) "Update Installation Required" else "Installation Not Completed",
-                headerSubtitle = if (isMandatory) {
-                    "Install the downloaded update to continue using EduSangam"
-                } else {
-                    "Your verified update is ready whenever you want to install"
-                }
+                headerTitle = "Update Installation Required",
+                headerSubtitle = "Install the downloaded update to continue using EduSangam"
             ) {
                 Text(
-                    text = if (isMandatory) {
-                        "The Android package installer was closed before completing the update. Tap Install Now below to finish updating without re-downloading."
-                    } else {
-                        "You cancelled the Android package installer. No changes were made. Tap Install Now to continue without re-downloading, or choose Later."
-                    },
+                    text = "The Android package installer was closed before completing the update. Tap Install Now below to finish updating without re-downloading.",
                     style = MaterialTheme.typography.bodySmall,
                     color = SlateTextSecondary
                 )
@@ -504,25 +471,16 @@ fun AppUpdateDialogHost(
                     Spacer(Modifier.width(8.dp))
                     Text("Install Now", fontWeight = FontWeight.Bold)
                 }
-
-                if (!isMandatory) {
-                    TextButton(
-                        onClick = { updateViewModel.dismissForLater() },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) {
-                        Text("Later", color = SlateTextSecondary)
-                    }
-                }
             }
         }
 
         is AppUpdateUiState.Error -> {
-            val isMandatory = state.release?.isMandatory == true
+            val isBlockingUpdateError = state.release != null
             AlertDialog(
-                onDismissRequest = { if (!isMandatory) updateViewModel.closeDialog() },
+                onDismissRequest = { if (!isBlockingUpdateError) updateViewModel.closeDialog() },
                 properties = DialogProperties(
-                    dismissOnBackPress = !isMandatory,
-                    dismissOnClickOutside = !isMandatory
+                    dismissOnBackPress = !isBlockingUpdateError,
+                    dismissOnClickOutside = !isBlockingUpdateError
                 ),
                 icon = {
                     Icon(
@@ -532,7 +490,7 @@ fun AppUpdateDialogHost(
                         modifier = Modifier.size(34.dp)
                     )
                 },
-                title = { Text(if (isMandatory) "Required Update Interrupted" else "Update Could Not Complete") },
+                title = { Text(if (isBlockingUpdateError) "Required Update Interrupted" else "Update Check Failed") },
                 text = {
                     Surface(
                         color = ErrorContainerLight,
@@ -559,10 +517,10 @@ fun AppUpdateDialogHost(
                         Text("Retry")
                     }
                 },
-                dismissButton = if (!isMandatory) {
+                dismissButton = if (!isBlockingUpdateError) {
                     {
-                        TextButton(onClick = { updateViewModel.dismissForLater() }) {
-                            Text("Later")
+                        TextButton(onClick = { updateViewModel.closeDialog() }) {
+                            Text("Close")
                         }
                     }
                 } else {

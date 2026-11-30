@@ -23,6 +23,8 @@ class AppUpdateViewModel(
     val uiState: StateFlow<AppUpdateUiState> = _uiState.asStateFlow()
 
     private var hasRunStartupCheck = false
+    private var isCheckInFlight = false
+    private var lastSuccessfulCheckAtMs = 0L
     private var activeDownloadJob: Job? = null
     private var lastFetchedRelease: AppUpdateRelease? = null
     private var lastVerifiedApkFile: File? = null
@@ -39,7 +41,18 @@ class AppUpdateViewModel(
         checkForUpdates(isManualCheck = false)
     }
 
+    fun checkOnResumeIfNeeded() {
+        if (_uiState.value.isBlockingAppAccess || _uiState.value is AppUpdateUiState.CheckingManual || isCheckInFlight) {
+            return
+        }
+        val elapsedMs = System.currentTimeMillis() - lastSuccessfulCheckAtMs
+        if (lastSuccessfulCheckAtMs == 0L || elapsedMs >= RESUME_RECHECK_INTERVAL_MS) {
+            checkForUpdates(isManualCheck = false)
+        }
+    }
+
     fun checkForUpdates(isManualCheck: Boolean) {
+        if (isCheckInFlight && !isManualCheck) return
         val currentName = installedVersionName
         val currentCode = installedVersionCode
 
@@ -47,45 +60,46 @@ class AppUpdateViewModel(
             _uiState.value = AppUpdateUiState.CheckingManual
         }
 
+        isCheckInFlight = true
         viewModelScope.launch {
-            repository.fetchLatestRelease()
-                .onSuccess { release ->
-                    if (release == null || !UpdateVersionParser.isUpdateAvailable(currentCode, currentName, release)) {
-                        if (isManualCheck) {
-                            _uiState.value = AppUpdateUiState.UpToDate(currentName, currentCode)
-                        } else {
-                            _uiState.value = AppUpdateUiState.Hidden
+            try {
+                repository.fetchLatestRelease()
+                    .onSuccess { release ->
+                        lastSuccessfulCheckAtMs = System.currentTimeMillis()
+                        if (release == null || !UpdateVersionParser.isUpdateAvailable(currentCode, currentName, release)) {
+                            if (isManualCheck) {
+                                _uiState.value = AppUpdateUiState.UpToDate(currentName, currentCode)
+                            } else {
+                                _uiState.value = AppUpdateUiState.Hidden
+                            }
+                            return@onSuccess
                         }
-                        return@onSuccess
-                    }
 
-                    lastFetchedRelease = release
-                    // Only optional updates respect a previous "Later" dismissal; mandatory updates always prompt
-                    if (!isManualCheck && !release.isMandatory && repository.isReleaseDismissed(release)) {
-                        _uiState.value = AppUpdateUiState.Hidden
-                        return@onSuccess
-                    }
-
-                    _uiState.value = AppUpdateUiState.UpdateAvailable(
-                        currentVersionName = currentName,
-                        currentVersionCode = currentCode,
-                        release = release
-                    )
-                }
-                .onFailure { err ->
-                    // On automatic startup check, stay completely silent so the app remains 100% usable offline
-                    if (isManualCheck) {
-                        _uiState.value = AppUpdateUiState.Error(
+                        lastFetchedRelease = release
+                        // All newer releases are strictly mandatory and always block the app until installed
+                        _uiState.value = AppUpdateUiState.UpdateAvailable(
                             currentVersionName = currentName,
                             currentVersionCode = currentCode,
-                            message = err.localizedMessage
-                                ?: "Unable to reach the update server. Check your internet connection and retry.",
-                            release = null
+                            release = release
                         )
-                    } else {
-                        _uiState.value = AppUpdateUiState.Hidden
                     }
-                }
+                    .onFailure { err ->
+                        // On automatic startup check, stay silent so the app remains usable offline until connectivity returns
+                        if (isManualCheck) {
+                            _uiState.value = AppUpdateUiState.Error(
+                                currentVersionName = currentName,
+                                currentVersionCode = currentCode,
+                                message = err.localizedMessage
+                                    ?: "Unable to reach the update server. Check your internet connection and retry.",
+                                release = null
+                            )
+                        } else if (!_uiState.value.isBlockingAppAccess) {
+                            _uiState.value = AppUpdateUiState.Hidden
+                        }
+                    }
+            } finally {
+                isCheckInFlight = false
+            }
         }
     }
 
@@ -242,40 +256,22 @@ class AppUpdateViewModel(
     }
 
     fun dismissForLater() {
-        val release = when (val state = _uiState.value) {
-            is AppUpdateUiState.UpdateAvailable -> state.release
-            is AppUpdateUiState.InstallPermissionRequired -> state.release
-            is AppUpdateUiState.InstallCancelled -> state.release
-            is AppUpdateUiState.Error -> state.release
-            else -> null
-        }
-        // Mandatory updates cannot be dismissed or postponed
-        if (release?.isMandatory == true) return
-
-        activeDownloadJob?.cancel()
-        activeDownloadJob = null
-        if (release != null) {
-            repository.markReleaseDismissed(release)
-        }
+        // Updates are strictly mandatory and can never be dismissed or postponed
+        if (_uiState.value.isBlockingAppAccess) return
         _uiState.value = AppUpdateUiState.Hidden
     }
 
     fun closeDialog() {
-        val currentRelease = when (val state = _uiState.value) {
-            is AppUpdateUiState.UpdateAvailable -> state.release
-            is AppUpdateUiState.Downloading -> state.release
-            is AppUpdateUiState.Verifying -> state.release
-            is AppUpdateUiState.InstallPermissionRequired -> state.release
-            is AppUpdateUiState.ReadyToInstall -> state.release
-            is AppUpdateUiState.InstallCancelled -> state.release
-            is AppUpdateUiState.Error -> state.release
-            else -> null
-        }
-        if (currentRelease?.isMandatory == true) return
+        // Only non-blocking dialogs (CheckingManual, UpToDate, or manual offline check Error without a release) can close
+        if (_uiState.value.isBlockingAppAccess) return
 
         activeDownloadJob?.cancel()
         activeDownloadJob = null
         _uiState.value = AppUpdateUiState.Hidden
+    }
+
+    companion object {
+        private const val RESUME_RECHECK_INTERVAL_MS = 5 * 60 * 1000L
     }
 
     fun buildUnknownSourcesSettingsIntent(): Intent = repository.buildUnknownSourcesSettingsIntent()

@@ -113,6 +113,23 @@ sealed interface AppUpdateUiState {
         val message: String,
         val release: AppUpdateRelease? = null
     ) : AppUpdateUiState
+
+    /**
+     * True whenever a newer app update has been detected and must be installed before using the app.
+     */
+    val isBlockingAppAccess: Boolean
+        get() = when (this) {
+            is UpdateAvailable,
+            is Downloading,
+            is Verifying,
+            is InstallPermissionRequired,
+            is ReadyToInstall,
+            is InstallCancelled -> true
+            is Error -> release != null
+            is Hidden,
+            is CheckingManual,
+            is UpToDate -> false
+        }
 }
 
 /**
