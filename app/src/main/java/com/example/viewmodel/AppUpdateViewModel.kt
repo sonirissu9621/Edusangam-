@@ -60,8 +60,8 @@ class AppUpdateViewModel(
                     }
 
                     lastFetchedRelease = release
-                    // Never repeatedly show the same update dialog automatically if user chose Later
-                    if (!isManualCheck && repository.isReleaseDismissed(release)) {
+                    // Only optional updates respect a previous "Later" dismissal; mandatory updates always prompt
+                    if (!isManualCheck && !release.isMandatory && repository.isReleaseDismissed(release)) {
                         _uiState.value = AppUpdateUiState.Hidden
                         return@onSuccess
                     }
@@ -242,8 +242,6 @@ class AppUpdateViewModel(
     }
 
     fun dismissForLater() {
-        activeDownloadJob?.cancel()
-        activeDownloadJob = null
         val release = when (val state = _uiState.value) {
             is AppUpdateUiState.UpdateAvailable -> state.release
             is AppUpdateUiState.InstallPermissionRequired -> state.release
@@ -251,6 +249,11 @@ class AppUpdateViewModel(
             is AppUpdateUiState.Error -> state.release
             else -> null
         }
+        // Mandatory updates cannot be dismissed or postponed
+        if (release?.isMandatory == true) return
+
+        activeDownloadJob?.cancel()
+        activeDownloadJob = null
         if (release != null) {
             repository.markReleaseDismissed(release)
         }
@@ -258,6 +261,18 @@ class AppUpdateViewModel(
     }
 
     fun closeDialog() {
+        val currentRelease = when (val state = _uiState.value) {
+            is AppUpdateUiState.UpdateAvailable -> state.release
+            is AppUpdateUiState.Downloading -> state.release
+            is AppUpdateUiState.Verifying -> state.release
+            is AppUpdateUiState.InstallPermissionRequired -> state.release
+            is AppUpdateUiState.ReadyToInstall -> state.release
+            is AppUpdateUiState.InstallCancelled -> state.release
+            is AppUpdateUiState.Error -> state.release
+            else -> null
+        }
+        if (currentRelease?.isMandatory == true) return
+
         activeDownloadJob?.cancel()
         activeDownloadJob = null
         _uiState.value = AppUpdateUiState.Hidden

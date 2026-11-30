@@ -66,8 +66,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun extractNotificationDeepLink(intent: Intent?) {
-        val destType = intent?.getStringExtra("edusangam_dest_type")?.trim().orEmpty()
-        val destId = intent?.getStringExtra("edusangam_dest_id")?.trim().orEmpty()
+        val destType = (intent?.getStringExtra("edusangam_dest_type")
+            ?: intent?.getStringExtra("destinationType"))
+            ?.trim()
+            .orEmpty()
+        val destId = (intent?.getStringExtra("edusangam_dest_id")
+            ?: intent?.getStringExtra("destinationId"))
+            ?.trim()
+            .orEmpty()
         if (destType.isNotBlank() && !destType.equals("NONE", ignoreCase = true)) {
             pendingNotificationDestination.value = PendingNotificationDestination(
                 destinationType = destType,
@@ -75,6 +81,8 @@ class MainActivity : ComponentActivity() {
             )
             intent?.removeExtra("edusangam_dest_type")
             intent?.removeExtra("edusangam_dest_id")
+            intent?.removeExtra("destinationType")
+            intent?.removeExtra("destinationId")
         }
     }
 }

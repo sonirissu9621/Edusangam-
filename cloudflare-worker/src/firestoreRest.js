@@ -7,6 +7,7 @@
 const GOOGLE_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const FIRESTORE_SCOPE = "https://www.googleapis.com/auth/datastore";
 const IDENTITY_TOOLKIT_SCOPE = "https://www.googleapis.com/auth/identitytoolkit";
+export const FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
 
 const PROJECT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{3,62}$/;
 const DATABASE_ID_PATTERN = /^(\(default\)|[a-zA-Z0-9_-]{4,128})$/;
@@ -103,6 +104,32 @@ export function assertValidDocumentPath(relativePath) {
   return clean;
 }
 
+export function assertValidCollectionPath(relativePath) {
+  const clean = String(relativePath || "").trim().replace(/^\/+|\/+$/g, "");
+  if (!clean || clean.includes("..") || clean.includes("?") || clean.includes("#")) {
+    const err = new Error("Invalid Firestore collection path.");
+    err.statusCode = 400;
+    err.code = "INVALID_COLLECTION_PATH";
+    throw err;
+  }
+  const segments = clean.split("/");
+  if (segments.length < 1 || segments.length % 2 !== 1) {
+    const err = new Error("Firestore collection path must point to a collection.");
+    err.statusCode = 400;
+    err.code = "INVALID_COLLECTION_PATH";
+    throw err;
+  }
+  for (const segment of segments) {
+    if (!PATH_SEGMENT_PATTERN.test(segment)) {
+      const err = new Error("Firestore collection path contains an invalid segment.");
+      err.statusCode = 400;
+      err.code = "INVALID_COLLECTION_PATH";
+      throw err;
+    }
+  }
+  return clean;
+}
+
 export function assertValidFieldPaths(patchData) {
   if (!patchData || typeof patchData !== "object" || Array.isArray(patchData)) {
     const err = new Error("Firestore update payload must be a plain object.");
@@ -128,7 +155,7 @@ export function assertValidFieldPaths(patchData) {
   return keys;
 }
 
-async function getGoogleAccessToken(env, scope = FIRESTORE_SCOPE, { forceRefresh = false, fetchImpl = fetch } = {}) {
+export async function getGoogleAccessToken(env, scope = FIRESTORE_SCOPE, { forceRefresh = false, fetchImpl = fetch } = {}) {
   const clientEmail = String(env?.FIREBASE_CLIENT_EMAIL || "").trim();
   const privateKeyPem = String(env?.FIREBASE_PRIVATE_KEY || "").trim();
   if (!clientEmail || !privateKeyPem) {
@@ -416,6 +443,43 @@ export function createFirestoreClient(env, { fetchImpl = fetch } = {}) {
         data: fromFirestoreDocument(json),
         updateTime: json?.updateTime || null,
         raw: json,
+      };
+    },
+
+    async listDocuments(collectionPath, { pageSize = 100, pageToken = null } = {}) {
+      const clean = assertValidCollectionPath(collectionPath);
+      const boundedSize = Math.min(Math.max(Number(pageSize) || 100, 1), 300);
+      const params = new URLSearchParams({ pageSize: String(boundedSize) });
+      if (pageToken) {
+        params.set("pageToken", String(pageToken));
+      }
+      const resp = await authedFetch(`${documentsBaseUrl}/${clean}?${params.toString()}`, {
+        method: "GET",
+      });
+      if (resp.status === 404) {
+        return { documents: [], nextPageToken: null };
+      }
+      if (!resp.ok) {
+        const err = new Error(`Firestore LIST failed (HTTP ${resp.status}).`);
+        err.statusCode = resp.status >= 500 ? 503 : 500;
+        err.code = "FIRESTORE_LIST_FAILED";
+        throw err;
+      }
+      const json = await resp.json();
+      const rawDocs = Array.isArray(json?.documents) ? json.documents : [];
+      const documents = rawDocs.map((doc) => {
+        const name = String(doc?.name || "");
+        const id = name.split("/").pop() || "";
+        return {
+          id,
+          name,
+          data: fromFirestoreDocument(doc) || {},
+          updateTime: doc?.updateTime || null,
+        };
+      });
+      return {
+        documents,
+        nextPageToken: json?.nextPageToken || null,
       };
     },
 

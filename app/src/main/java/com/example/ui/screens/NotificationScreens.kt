@@ -382,9 +382,9 @@ fun AdminBroadcastNotificationsScreen(
                     }
                     Text(
                         text = if (cloudFunctionsBaseUrl.isBlank()) {
-                            "In-app notifications will deliver immediately to all recipients. Configure Cloud Functions URL in Payment/Gateway Settings to also dispatch FCM push alerts."
+                            "Delivers immediately to all recipient in-app inboxes and active devices."
                         } else {
-                            "Delivers both in-app notifications and FCM push notifications to active devices."
+                            "Delivers both in-app notifications and phone notification bar (FCM push) alerts, even when the app is closed."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = SlateTextSecondary

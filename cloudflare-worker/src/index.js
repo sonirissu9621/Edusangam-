@@ -33,11 +33,17 @@ import {
   validateWorkerRuntimeConfig,
   verifyCashfreeWebhookSignature,
 } from "./cashfree.js";
+import { sendFcmMessage, sendFcmMulticast } from "./fcm.js";
 
 const ID_PATTERN = /^[a-zA-Z0-9_-]{2,128}$/;
 const PAYMENT_REF_PATTERN = /^PAYREF_[A-F0-9]{12}$/i;
 const ANDROID_APP_PACKAGE = "com.aistudio.edusangam.kqxvmr";
+const BOOTSTRAPPED_SUPER_ADMIN_EMAIL = "rishabhsoni962@gmail.com";
+const ALL_STUDENTS_FCM_TOPIC = "edusangam_all_students";
+const ALLOWED_AUDIENCE_TYPES = new Set(["ALL", "GROUP", "INDIVIDUAL"]);
+const ALLOWED_DESTINATION_TYPES = new Set(["NONE", "PDF", "COURSE", "PAGE", "ANNOUNCEMENT"]);
 const MAX_JSON_BODY_BYTES = 16 * 1024; // 16 KB
+const MAX_PUSH_BODY_BYTES = 64 * 1024; // 64 KB (supports up to 500 target UIDs)
 const MAX_WEBHOOK_BODY_BYTES = 256 * 1024; // 256 KB
 const RATE_WINDOW_MS = 60_000;
 
@@ -569,6 +575,7 @@ export function createWorkerHandler({
   createCashfreeOrderImpl = null,
   fetchCashfreeOrderImpl = null,
   fetchCashfreeOrderPaymentsImpl = null,
+  sendFcmMessageImpl = null,
   nowMsImpl = () => Date.now(),
 } = {}) {
   const checkRateLimit = createRateLimiter();
@@ -1422,6 +1429,167 @@ export function createWorkerHandler({
     return jsonResponse(request, env, 200, { status: "ignored_event", eventType });
   }
 
+  /**
+   * POST /api/notifications/broadcast (and legacy alias POST /sendBroadcastNotification)
+   * Admin-only FCM push dispatcher so Admin announcements appear directly in Android
+   * notification bars even when EduSangam is closed or in the background.
+   */
+  async function handleAdminBroadcastPush(request, env) {
+    const firestore = getFirestore(env);
+    const { verifiedToken, userData } = await resolveAuthenticatedActiveUser(request, env, firestore);
+
+    const callerEmail = String(verifiedToken.email || userData.email || "").trim().toLowerCase();
+    const callerRole = String(userData.role || "").trim().toLowerCase();
+    const isBootstrappedSuperAdmin =
+      callerEmail === BOOTSTRAPPED_SUPER_ADMIN_EMAIL && verifiedToken.emailVerified === true;
+    const isAuthorizedAdmin =
+      isBootstrappedSuperAdmin || callerRole === "super_admin" || callerRole === "admin";
+
+    if (!isAuthorizedAdmin) {
+      return jsonResponse(request, env, 403, {
+        error: "ADMIN_REQUIRED",
+        message: "Only authorized EduSangam administrators can dispatch push notifications.",
+      });
+    }
+
+    const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+    checkRateLimit(`push:${verifiedToken.uid}:${clientIp}`, 15, nowMsImpl());
+
+    const body = await parseJsonBody(request, MAX_PUSH_BODY_BYTES);
+    const title = String(body.title || "").trim().slice(0, 160);
+    const message = String(body.message || body.body || "").trim().slice(0, 1000);
+    if (!title || !message) {
+      return jsonResponse(request, env, 400, {
+        error: "INVALID_NOTIFICATION",
+        message: "Notification title and message are required.",
+      });
+    }
+
+    const rawNotificationId = String(body.notificationId || "").trim();
+    const notificationId = ID_PATTERN.test(rawNotificationId) ? rawNotificationId : "";
+    const rawAudience = String(body.audienceType || "ALL").trim().toUpperCase();
+    const audienceType = ALLOWED_AUDIENCE_TYPES.has(rawAudience) ? rawAudience : "ALL";
+    const rawDestType = String(body.destinationType || "NONE").trim().toUpperCase();
+    const destinationType = ALLOWED_DESTINATION_TYPES.has(rawDestType) ? rawDestType : "NONE";
+    const destinationId = String(body.destinationId || "").trim().slice(0, 160);
+    const destinationLabel = String(body.destinationLabel || "").trim().slice(0, 160);
+
+    const rawTargetUids = Array.isArray(body.targetUids) ? body.targetUids : [];
+    let targetUids = Array.from(
+      new Set(
+        rawTargetUids
+          .map((uid) => String(uid || "").trim())
+          .filter((uid) => ID_PATTERN.test(uid))
+      )
+    ).slice(0, 500);
+
+    if (targetUids.length === 0 && audienceType === "ALL" && typeof firestore.listDocuments === "function") {
+      const listedUsers = await firestore.listDocuments("users", { pageSize: 300 });
+      targetUids = (listedUsers.documents || [])
+        .filter((d) => String(d?.data?.accountStatus || "active").toLowerCase() !== "suspended")
+        .map((d) => d.id)
+        .filter((uid) => ID_PATTERN.test(uid))
+        .slice(0, 500);
+    }
+
+    const collectedTokens = [];
+    if (typeof firestore.listDocuments === "function" && targetUids.length > 0) {
+      const batchSize = 10;
+      for (let i = 0; i < targetUids.length; i += batchSize) {
+        const uidChunk = targetUids.slice(i, i + batchSize);
+        const tokenLists = await Promise.all(
+          uidChunk.map(async (uid) => {
+            try {
+              const res = await firestore.listDocuments(`users/${uid}/fcm_tokens`, { pageSize: 20 });
+              return (res.documents || [])
+                .map((d) => String(d?.data?.token || "").trim())
+                .filter((tok) => tok.length >= 20);
+            } catch {
+              return [];
+            }
+          })
+        );
+        for (const list of tokenLists) {
+          for (const tok of list) collectedTokens.push(tok);
+        }
+      }
+    }
+
+    const pushData = {
+      notificationId: notificationId || `push_${nowMsImpl()}`,
+      destinationType,
+      destinationId,
+      destinationLabel,
+      edusangam_dest_type: destinationType,
+      edusangam_dest_id: destinationId,
+    };
+
+    let pushSentCount = 0;
+    let pushFailedCount = 0;
+    let deliveredViaTopic = false;
+
+    if (collectedTokens.length > 0) {
+      const multicast = await sendFcmMulticast(
+        env,
+        {
+          tokens: collectedTokens,
+          title,
+          body: message,
+          data: pushData,
+        },
+        { fetchImpl, sendFcmMessageImpl }
+      );
+      pushSentCount = multicast.sentCount;
+      pushFailedCount = multicast.failedCount;
+    } else if (audienceType === "ALL") {
+      const topicSender = sendFcmMessageImpl
+        ? sendFcmMessageImpl(env, {
+            topic: ALL_STUDENTS_FCM_TOPIC,
+            title,
+            body: message,
+            data: pushData,
+          })
+        : sendFcmMessage(
+            env,
+            {
+              topic: ALL_STUDENTS_FCM_TOPIC,
+              title,
+              body: message,
+              data: pushData,
+            },
+            { fetchImpl }
+          );
+      const topicResult = await topicSender;
+      if (topicResult?.ok) {
+        pushSentCount = 1;
+        deliveredViaTopic = true;
+      } else {
+        pushFailedCount = 1;
+      }
+    }
+
+    if (notificationId) {
+      try {
+        await firestore.updateDocument(`notifications/${notificationId}`, {
+          pushSentCount,
+          pushFailedCount,
+          updatedAt: firestoreTimestamp(new Date(nowMsImpl()).toISOString()),
+        });
+      } catch {
+        // Best-effort metrics update; push delivery result still returned cleanly
+      }
+    }
+
+    return jsonResponse(request, env, 200, {
+      ok: true,
+      notificationId,
+      audienceType,
+      pushSentCount,
+      pushFailedCount,
+      deliveredViaTopic,
+    });
+  }
+
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
@@ -1442,6 +1610,7 @@ export function createWorkerHandler({
             service: "edusangam-payment",
             environment: configStatus.environment,
             hostedWebCheckout: true,
+            fcmBroadcastPush: true,
             configValid: configStatus.valid,
             cashfreeConfigured: configStatus.cashfreeConfigured,
             firebaseConfigured: configStatus.firebaseConfigured,
@@ -1467,6 +1636,13 @@ export function createWorkerHandler({
 
         if (request.method === "POST" && path === "/api/payments/webhook") {
           return await handleCashfreeWebhook(request, env);
+        }
+
+        if (
+          request.method === "POST" &&
+          (path === "/api/notifications/broadcast" || path === "/sendBroadcastNotification")
+        ) {
+          return await handleAdminBroadcastPush(request, env);
         }
 
         return jsonResponse(request, env, 404, {

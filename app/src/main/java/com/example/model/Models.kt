@@ -247,6 +247,16 @@ data class PaymentGatewayConfig(
             }
         }
 
+    val effectivePushBackendUrl: String
+        get() {
+            val customPushUrl = cloudFunctionsBaseUrl.trim().trimEnd('/')
+            return if (customPushUrl.startsWith("https://")) {
+                customPushUrl
+            } else {
+                effectivePaymentWorkerUrl
+            }
+        }
+
     val effectiveCashfreeEnvironment: String
         get() = if (cashfreeEnvironment.equals("SANDBOX", ignoreCase = true)) {
             "SANDBOX"
@@ -387,7 +397,7 @@ object EduSangamConstants {
     const val SUPPORT_CONFIG_DOC_ID = "support_contact"
     const val ADMIN_PRESENCE_DOC_ID = "admin_presence"
     const val GENERAL_PYQ_SUBJECT_ID = "general_pyq"
-    const val DEFAULT_PAYMENT_WORKER_BASE_URL = "https://edusangam-payment.rishabhsoni9621.workers.dev"
+    const val DEFAULT_PAYMENT_WORKER_BASE_URL = "https://edusangam-payment.rishabhsoni962.workers.dev"
     const val DEFAULT_CASHFREE_ENVIRONMENT = "PRODUCTION"
     const val COMING_SOON_TEXT = "Coming Soon – We're working hard to bring this programme to EDUSANGAM."
     const val DEVICE_MISMATCH_TEXT = "This account is already registered on another device. Only one device is allowed per account."

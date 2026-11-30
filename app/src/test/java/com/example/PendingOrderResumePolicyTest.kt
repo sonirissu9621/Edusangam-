@@ -166,23 +166,27 @@ class PendingOrderResumePolicyTest {
         assertTrue(cfg.cashfreeEnabled)
         assertEquals("PRODUCTION", cfg.effectiveCashfreeEnvironment)
         assertEquals(
-            "https://edusangam-payment.rishabhsoni9621.workers.dev",
+            "https://edusangam-payment.rishabhsoni962.workers.dev",
             cfg.effectivePaymentWorkerUrl
         )
         assertEquals(
             EduSangamConstants.DEFAULT_PAYMENT_WORKER_BASE_URL,
             cfg.effectivePaymentWorkerUrl
         )
+        assertEquals(
+            EduSangamConstants.DEFAULT_PAYMENT_WORKER_BASE_URL,
+            cfg.effectivePushBackendUrl
+        )
     }
 
     @Test
     fun paymentGatewayConfig_rejectsBlankOrHttpUrlAndTrimsCustomHttpsUrl() {
         assertEquals(
-            "https://edusangam-payment.rishabhsoni9621.workers.dev",
+            "https://edusangam-payment.rishabhsoni962.workers.dev",
             PaymentGatewayConfig(paymentWorkerBaseUrl = "").effectivePaymentWorkerUrl
         )
         assertEquals(
-            "https://edusangam-payment.rishabhsoni9621.workers.dev",
+            "https://edusangam-payment.rishabhsoni962.workers.dev",
             PaymentGatewayConfig(paymentWorkerBaseUrl = "http://insecure.example.com").effectivePaymentWorkerUrl
         )
         assertEquals(

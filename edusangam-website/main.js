@@ -52,15 +52,155 @@
       el.textContent = config.policyLastUpdated || "Update before publishing";
     });
 
-    document.querySelectorAll("[data-apk-link]").forEach(function (el) {
-      if (config.androidApkUrl) {
-        el.setAttribute("href", config.androidApkUrl);
-      }
+    const fallbackApkUrl = isTrustedGitHubHttpsUrl(config.androidApkUrl)
+      ? config.androidApkUrl
+      : "https://github.com/sonirissu9621/Edusangam-/releases/latest";
+
+    applyApkMetadata({
+      apkUrl: fallbackApkUrl,
+      versionLabel: config.androidReleaseVersion || "Latest",
+      fileName: config.androidApkFileName || "latest EduSangam APK",
+      sizeLabel: "",
     });
 
     document.querySelectorAll("[data-year]").forEach(function (el) {
       el.textContent = String(new Date().getFullYear());
     });
+  }
+
+  function isTrustedGitHubHttpsUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== "string") return false;
+    try {
+      const parsed = new URL(rawUrl.trim());
+      if (parsed.protocol !== "https:") return false;
+      const host = parsed.hostname.toLowerCase();
+      return (
+        host === "github.com" ||
+        host === "objects.githubusercontent.com" ||
+        host === "release-assets.githubusercontent.com" ||
+        host === "api.github.com"
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function formatApkBytes(bytes) {
+    const num = Number(bytes);
+    if (!Number.isFinite(num) || num <= 0) return "";
+    const mb = num / (1024 * 1024);
+    if (mb >= 1) return mb.toFixed(1) + " MB";
+    return Math.max(1, Math.round(num / 1024)) + " KB";
+  }
+
+  function pickPreferredApkAsset(assets) {
+    if (!Array.isArray(assets)) return null;
+    const apks = assets.filter(function (asset) {
+      return (
+        asset &&
+        typeof asset.name === "string" &&
+        /\.apk$/i.test(asset.name) &&
+        isTrustedGitHubHttpsUrl(asset.browser_download_url)
+      );
+    });
+    if (!apks.length) return null;
+    const signedRelease = apks.find(function (a) {
+      return /release/i.test(a.name) && !/unsigned/i.test(a.name);
+    });
+    if (signedRelease) return signedRelease;
+    const anySigned = apks.find(function (a) {
+      return !/unsigned/i.test(a.name);
+    });
+    return anySigned || apks[0];
+  }
+
+  function applyApkMetadata(meta) {
+    if (!meta || !isTrustedGitHubHttpsUrl(meta.apkUrl)) return;
+    document.querySelectorAll("[data-apk-link]").forEach(function (el) {
+      el.setAttribute("href", meta.apkUrl);
+      if (/\.apk(\?|$)/i.test(meta.apkUrl)) {
+        el.setAttribute("download", meta.fileName || "EduSangam.apk");
+      } else {
+        el.removeAttribute("download");
+      }
+    });
+    if (meta.versionLabel) {
+      document.querySelectorAll("[data-apk-version]").forEach(function (el) {
+        el.textContent = meta.versionLabel;
+      });
+    }
+    if (meta.fileName) {
+      document.querySelectorAll("[data-apk-filename]").forEach(function (el) {
+        el.textContent = meta.fileName;
+      });
+    }
+    if (meta.sizeLabel) {
+      document.querySelectorAll("[data-apk-size]").forEach(function (el) {
+        el.textContent = " • " + meta.sizeLabel;
+      });
+    }
+  }
+
+  function hydrateLatestAndroidRelease() {
+    const apiUrl =
+      config.githubLatestReleaseApiUrl ||
+      "https://api.github.com/repos/sonirissu9621/Edusangam-/releases/latest";
+    if (!isTrustedGitHubHttpsUrl(apiUrl) || typeof window.fetch !== "function") {
+      return;
+    }
+
+    const cacheKey = "edusangam_latest_apk_release_v1";
+    const cacheTtlMs = 10 * 60 * 1000;
+    try {
+      const cachedRaw = window.sessionStorage.getItem(cacheKey);
+      if (cachedRaw) {
+        const cached = JSON.parse(cachedRaw);
+        if (
+          cached &&
+          typeof cached.ts === "number" &&
+          Date.now() - cached.ts < cacheTtlMs &&
+          isTrustedGitHubHttpsUrl(cached.apkUrl)
+        ) {
+          applyApkMetadata(cached);
+          return;
+        }
+      }
+    } catch (_) {}
+
+    window
+      .fetch(apiUrl, {
+        method: "GET",
+        headers: { Accept: "application/vnd.github+json" },
+      })
+      .then(function (resp) {
+        if (!resp.ok) return null;
+        return resp.json();
+      })
+      .then(function (release) {
+        if (!release || release.draft === true) return;
+        const asset = pickPreferredApkAsset(release.assets);
+        const rawTag = String(release.tag_name || release.name || "Latest").trim();
+        const versionLabel = rawTag ? rawTag.slice(0, 32) : "Latest";
+        const apkUrl = asset
+          ? asset.browser_download_url
+          : isTrustedGitHubHttpsUrl(release.html_url)
+            ? release.html_url
+            : "https://github.com/sonirissu9621/Edusangam-/releases/latest";
+        const meta = {
+          apkUrl: apkUrl,
+          versionLabel: versionLabel,
+          fileName: asset ? String(asset.name).slice(0, 80) : "latest EduSangam APK",
+          sizeLabel: asset ? formatApkBytes(asset.size) : "",
+          ts: Date.now(),
+        };
+        applyApkMetadata(meta);
+        try {
+          window.sessionStorage.setItem(cacheKey, JSON.stringify(meta));
+        } catch (_) {}
+      })
+      .catch(function () {
+        // Silently keep /releases/latest fallback if offline or rate-limited
+      });
   }
 
   function setupMobileMenu() {
@@ -214,6 +354,7 @@
 
   document.addEventListener("DOMContentLoaded", function () {
     hydrateContactConfig();
+    hydrateLatestAndroidRelease();
     setupMobileMenu();
     setupFaqAccordion();
     setupScrollReveal();

@@ -14,10 +14,15 @@ window.EDUSANGAM_CONFIG = {
   tagline: "Learn. Explore. Grow.",
   siteUrl: "https://sonirissu9621.github.io/edusangam-website/",
 
-  // Official Android APK GitHub Release URL
-  androidApkUrl:
-    "https://github.com/sonirissu9621/Edusangam-/releases/download/v1.0.0/app-debug.apk",
-  androidReleaseVersion: "v1.0.0",
+  // Official GitHub Releases auto-updater configuration
+  // Website automatically resolves the newest published APK release on every load.
+  githubOwner: "sonirissu9621",
+  githubRepo: "Edusangam-",
+  githubLatestReleaseApiUrl:
+    "https://api.github.com/repos/sonirissu9621/Edusangam-/releases/latest",
+  androidApkUrl: "https://github.com/sonirissu9621/Edusangam-/releases/latest",
+  androidReleaseVersion: "Latest",
+  androidApkFileName: "EduSangam Latest APK",
   androidMinSdkLabel: "Android 7.0 (API 24) and above",
 
   // REQUIRED BEFORE PUBLISHING:

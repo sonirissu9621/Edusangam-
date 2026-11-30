@@ -89,6 +89,17 @@ function createInMemoryFirestore(initialDocs = {}) {
       if (!docs.has(path)) return { exists: false, data: null, updateTime: null };
       return { exists: true, data: structuredClone(docs.get(path)), updateTime: "2026-01-01T00:00:00Z" };
     },
+    async listDocuments(collectionPath) {
+      const prefix = `${String(collectionPath || "").replace(/^\/+|\/+$/g, "")}/`;
+      const documents = [];
+      for (const [docPath, data] of docs.entries()) {
+        if (!docPath.startsWith(prefix)) continue;
+        const remainder = docPath.slice(prefix.length);
+        if (!remainder || remainder.includes("/")) continue;
+        documents.push({ id: remainder, name: docPath, data: structuredClone(data) });
+      }
+      return { documents, nextPageToken: null };
+    },
     async createDocumentIfAbsent(path, data) {
       if (docs.has(path)) return { created: false, alreadyExists: true };
       docs.set(path, unwrapValue(structuredClone(data)));
@@ -1268,4 +1279,138 @@ test("10. Hosted Web Checkout renders Cashfree JS v3 for valid PENDING order, en
   assert.equal(xssReturnHtml.includes("<script>alert(1)</script>"), false);
   assert.equal(xssReturnHtml.includes("alert(1)"), false);
 });
+
+// ---------------------------------------------------------------------------
+// 11. Admin-Only FCM Status-Bar Push Notification Broadcast
+// ---------------------------------------------------------------------------
+
+test("11. Admin FCM push broadcast rejects non-admins (403) and delivers status-bar push to student tokens", async () => {
+  const { publicKey, privateKey } = await createRsaTestKeys();
+  const nowSec = 1760000000;
+  const nowMs = nowSec * 1000;
+
+  const fs = createInMemoryFirestore({
+    "users/admin_uid": {
+      fullName: "Rishabh Admin",
+      email: "rishabhsoni962@gmail.com",
+      role: "super_admin",
+      accountStatus: "active",
+    },
+    "users/student_1": {
+      fullName: "Aarav Student",
+      email: "aarav@example.com",
+      role: "student",
+      accountStatus: "active",
+    },
+    "users/student_1/fcm_tokens/fcm_dev1": {
+      token: "fcm_token_student_1_device_abcdef1234567890",
+      platform: "android",
+    },
+    "users/student_2/fcm_tokens/fcm_dev2": {
+      token: "fcm_token_student_2_device_zyxwvu9876543210",
+      platform: "android",
+    },
+    "notifications/notif_test_1": {
+      title: "New BA Notes Uploaded",
+      message: "Semester 2 PDFs are now live!",
+      pushSentCount: 0,
+      pushFailedCount: 0,
+    },
+  });
+
+  const adminToken = await signTestJwt(
+    privateKey,
+    { alg: "RS256", typ: "JWT", kid: "k1" },
+    {
+      aud: BASE_SANDBOX_ENV.FIREBASE_PROJECT_ID,
+      iss: `https://securetoken.google.com/${BASE_SANDBOX_ENV.FIREBASE_PROJECT_ID}`,
+      sub: "admin_uid",
+      email: "rishabhsoni962@gmail.com",
+      email_verified: true,
+      iat: nowSec - 30,
+      auth_time: nowSec - 30,
+      exp: nowSec + 3600,
+    }
+  );
+
+  const studentToken = await signTestJwt(
+    privateKey,
+    { alg: "RS256", typ: "JWT", kid: "k1" },
+    {
+      aud: BASE_SANDBOX_ENV.FIREBASE_PROJECT_ID,
+      iss: `https://securetoken.google.com/${BASE_SANDBOX_ENV.FIREBASE_PROJECT_ID}`,
+      sub: "student_1",
+      email: "aarav@example.com",
+      email_verified: true,
+      iat: nowSec - 30,
+      auth_time: nowSec - 30,
+      exp: nowSec + 3600,
+    }
+  );
+
+  const dispatched = [];
+  const worker = createWorkerHandler({
+    nowMsImpl: () => nowMs,
+    verifyIdTokenImpl: (tok, proj) =>
+      verifyFirebaseIdToken(tok, proj, nowSec, { getPublicKey: async () => publicKey }),
+    createFirestoreClientImpl: () => fs,
+    sendFcmMessageImpl: async (_env, msg) => {
+      dispatched.push(msg);
+      return { ok: true, unregistered: false, messageName: "projects/test/messages/1" };
+    },
+  });
+
+  // 1) Student must be rejected with 403 ADMIN_REQUIRED
+  const studentResp = await worker.fetch(
+    new Request("https://edusangam-payment.rishabhsoni962.workers.dev/api/notifications/broadcast", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${studentToken}`,
+      },
+      body: JSON.stringify({
+        notificationId: "notif_test_1",
+        title: "Unauthorized Attempt",
+        message: "Should be blocked",
+        audienceType: "ALL",
+        targetUids: ["student_1"],
+      }),
+    }),
+    BASE_SANDBOX_ENV
+  );
+  assert.equal(studentResp.status, 403);
+  assert.equal(dispatched.length, 0);
+
+  // 2) Super Admin delivers push to all targeted device tokens & updates Firestore counters
+  const adminResp = await worker.fetch(
+    new Request("https://edusangam-payment.rishabhsoni962.workers.dev/api/notifications/broadcast", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        notificationId: "notif_test_1",
+        title: "New BA Notes Uploaded",
+        message: "Semester 2 PDFs are now live!",
+        audienceType: "ALL",
+        targetUids: ["student_1", "student_2"],
+        destinationType: "COURSE",
+        destinationId: "BA",
+        destinationLabel: "Open BA Programme",
+      }),
+    }),
+    BASE_SANDBOX_ENV
+  );
+  assert.equal(adminResp.status, 200);
+  const resJson = await adminResp.json();
+  assert.equal(resJson.ok, true);
+  assert.equal(resJson.pushSentCount, 2);
+  assert.equal(resJson.pushFailedCount, 0);
+  assert.equal(dispatched.length, 2);
+  assert.equal(dispatched[0].data.destinationType, "COURSE");
+  assert.equal(dispatched[0].data.edusangam_dest_id, "BA");
+  assert.equal(fs.docs.get("notifications/notif_test_1").pushSentCount, 2);
+});
+
 

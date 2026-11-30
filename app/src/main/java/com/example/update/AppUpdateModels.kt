@@ -34,7 +34,8 @@ data class AppUpdateRelease(
     val apkSizeBytes: Long,
     val expectedSha256: String? = null,
     val hasExplicitVersionCode: Boolean = true,
-    val htmlUrl: String = AppUpdateConfig.RELEASES_PAGE_URL
+    val htmlUrl: String = AppUpdateConfig.RELEASES_PAGE_URL,
+    val isMandatory: Boolean = true
 )
 
 data class UpdateMetadataManifest(
@@ -42,7 +43,8 @@ data class UpdateMetadataManifest(
     val versionName: String,
     val apkUrl: String? = null,
     val releaseNotes: String? = null,
-    val sha256: String? = null
+    val sha256: String? = null,
+    val mandatory: Boolean = true
 )
 
 sealed interface AppUpdateUiState {
@@ -134,6 +136,11 @@ object UpdateVersionParser {
         option = RegexOption.IGNORE_CASE
     )
 
+    private val mandatoryLineRegex = Regex(
+        pattern = """(?:mandatory|force[\s_-]*update)\s*[:=]\s*(true|false)""",
+        option = RegexOption.IGNORE_CASE
+    )
+
     private fun Map<String, Any?>.str(key: String): String {
         return (this[key] as? String)?.trim().orEmpty()
     }
@@ -179,6 +186,12 @@ object UpdateVersionParser {
         return match.groupValues.getOrNull(1)?.lowercase(Locale.US)
     }
 
+    fun extractMandatoryFromBody(releaseBody: String?): Boolean? {
+        if (releaseBody.isNullOrBlank()) return null
+        val match = mandatoryLineRegex.find(releaseBody) ?: return null
+        return match.groupValues.getOrNull(1)?.equals("true", ignoreCase = true)
+    }
+
     fun parseUpdateJsonManifest(rawJson: String): UpdateMetadataManifest? {
         return runCatching {
             val obj = mapAdapter.fromJson(rawJson) ?: return null
@@ -192,12 +205,18 @@ object UpdateVersionParser {
             val sha256 = obj.str("sha256")
                 .lowercase(Locale.US)
                 .takeIf { it.matches(Regex("^[a-f0-9]{64}$")) }
+            val mandatoryFlag = when {
+                obj.containsKey("mandatory") -> obj.boolVal("mandatory", true)
+                obj.containsKey("forceUpdate") -> obj.boolVal("forceUpdate", true)
+                else -> true
+            }
             UpdateMetadataManifest(
                 versionCode = code,
                 versionName = name,
                 apkUrl = apkUrl,
                 releaseNotes = notes,
-                sha256 = sha256
+                sha256 = sha256,
+                mandatory = mandatoryFlag
             )
         }.getOrNull()
     }
@@ -263,6 +282,9 @@ object UpdateVersionParser {
                 ?: sanitizeReleaseNotes(releaseBody)
 
             val sha256 = manifestOverride?.sha256 ?: extractSha256FromBody(releaseBody)
+            val isMandatory = manifestOverride?.mandatory
+                ?: extractMandatoryFromBody(releaseBody)
+                ?: true
 
             AppUpdateRelease(
                 versionCode = explicitCode ?: 0L,
@@ -275,7 +297,8 @@ object UpdateVersionParser {
                 apkSizeBytes = chosenApkSize,
                 expectedSha256 = sha256,
                 hasExplicitVersionCode = explicitCode != null,
-                htmlUrl = htmlUrl
+                htmlUrl = htmlUrl,
+                isMandatory = isMandatory
             )
         }.getOrNull()
     }
@@ -355,7 +378,8 @@ object UpdateVersionParser {
                 val t = line.trim()
                 t.startsWith("<!--") ||
                     explicitVersionCodeRegex.matches(t) ||
-                    sha256LineRegex.matches(t)
+                    sha256LineRegex.matches(t) ||
+                    mandatoryLineRegex.matches(t)
             }
             .joinToString("\n")
             .trim()

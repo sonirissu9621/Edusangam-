@@ -31,6 +31,7 @@ import java.security.MessageDigest
 
 object NotificationChannelHelper {
     const val CHANNEL_ID = "edusangam_notifications"
+    const val ALL_STUDENTS_TOPIC = "edusangam_all_students"
     private const val CHANNEL_NAME = "EDUSANGAM Updates & Support"
     private const val CHANNEL_DESC = "Payment confirmations, admin announcements, and live support replies."
 
@@ -93,6 +94,9 @@ object NotificationChannelHelper {
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
 
@@ -127,6 +131,9 @@ object NotificationChannelHelper {
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+            runCatching {
+                FirebaseMessaging.getInstance().subscribeToTopic(ALL_STUDENTS_TOPIC).await()
+            }
         }.onFailure { e ->
             Log.w("EduSangamFCM", "FCM token sync deferred: ${e.localizedMessage}")
         }

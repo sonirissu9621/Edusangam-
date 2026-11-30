@@ -175,15 +175,47 @@ fun AppUpdateDialogHost(
         }
 
         is AppUpdateUiState.UpdateAvailable -> {
+            val isMandatory = state.release.isMandatory
             BrandedUpdateDialogFrame(
-                dismissible = true,
-                onDismiss = { updateViewModel.dismissForLater() },
+                dismissible = !isMandatory,
+                onDismiss = { if (!isMandatory) updateViewModel.dismissForLater() },
                 currentVersionName = state.currentVersionName,
                 currentVersionCode = state.currentVersionCode,
                 release = state.release,
-                headerTitle = "New Update Available",
-                headerSubtitle = "Get the latest features, improvements & security updates"
+                headerTitle = if (isMandatory) "Mandatory Update Required" else "New Update Available",
+                headerSubtitle = if (isMandatory) {
+                    "Please update EduSangam to the latest version to continue"
+                } else {
+                    "Get the latest features, improvements & security updates"
+                }
             ) {
+                if (isMandatory) {
+                    Surface(
+                        color = GoldContainerLight,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Security,
+                                contentDescription = null,
+                                tint = GoldDark,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "This update is required to continue using EduSangam smoothly and securely.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NavyDeep,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+
                 ReleaseNotesBox(state.release)
 
                 if (state.release.apkSizeBytes > 0L) {
@@ -211,14 +243,16 @@ fun AppUpdateDialogHost(
                     Text("Update Now", fontWeight = FontWeight.Bold)
                 }
 
-                TextButton(
-                    onClick = { updateViewModel.dismissForLater() },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("update_later_button")
-                ) {
-                    Text("Later", color = SlateTextSecondary, fontWeight = FontWeight.Medium)
+                if (!isMandatory) {
+                    TextButton(
+                        onClick = { updateViewModel.dismissForLater() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("update_later_button")
+                    ) {
+                        Text("Later", color = SlateTextSecondary, fontWeight = FontWeight.Medium)
+                    }
                 }
             }
         }
@@ -328,9 +362,10 @@ fun AppUpdateDialogHost(
         }
 
         is AppUpdateUiState.InstallPermissionRequired -> {
+            val isMandatory = state.release.isMandatory
             BrandedUpdateDialogFrame(
-                dismissible = true,
-                onDismiss = { updateViewModel.dismissForLater() },
+                dismissible = !isMandatory,
+                onDismiss = { if (!isMandatory) updateViewModel.dismissForLater() },
                 currentVersionName = state.currentVersionName,
                 currentVersionCode = state.currentVersionCode,
                 release = state.release,
@@ -385,19 +420,22 @@ fun AppUpdateDialogHost(
                     Text("Open Permission Settings", fontWeight = FontWeight.Bold)
                 }
 
-                TextButton(
-                    onClick = { updateViewModel.dismissForLater() },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) {
-                    Text("Later", color = SlateTextSecondary)
+                if (!isMandatory) {
+                    TextButton(
+                        onClick = { updateViewModel.dismissForLater() },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) {
+                        Text("Later", color = SlateTextSecondary)
+                    }
                 }
             }
         }
 
         is AppUpdateUiState.ReadyToInstall -> {
+            val isMandatory = state.release.isMandatory
             BrandedUpdateDialogFrame(
-                dismissible = true,
-                onDismiss = { updateViewModel.onInstallerReturned() },
+                dismissible = !isMandatory,
+                onDismiss = { if (!isMandatory) updateViewModel.onInstallerReturned() },
                 currentVersionName = state.currentVersionName,
                 currentVersionCode = state.currentVersionCode,
                 release = state.release,
@@ -426,17 +464,26 @@ fun AppUpdateDialogHost(
         }
 
         is AppUpdateUiState.InstallCancelled -> {
+            val isMandatory = state.release.isMandatory
             BrandedUpdateDialogFrame(
-                dismissible = true,
-                onDismiss = { updateViewModel.dismissForLater() },
+                dismissible = !isMandatory,
+                onDismiss = { if (!isMandatory) updateViewModel.dismissForLater() },
                 currentVersionName = state.currentVersionName,
                 currentVersionCode = state.currentVersionCode,
                 release = state.release,
-                headerTitle = "Installation Not Completed",
-                headerSubtitle = "Your verified update is ready whenever you want to install"
+                headerTitle = if (isMandatory) "Update Installation Required" else "Installation Not Completed",
+                headerSubtitle = if (isMandatory) {
+                    "Install the downloaded update to continue using EduSangam"
+                } else {
+                    "Your verified update is ready whenever you want to install"
+                }
             ) {
                 Text(
-                    text = "You cancelled the Android package installer. No changes were made. Tap Install Now to continue without re-downloading, or choose Later.",
+                    text = if (isMandatory) {
+                        "The Android package installer was closed before completing the update. Tap Install Now below to finish updating without re-downloading."
+                    } else {
+                        "You cancelled the Android package installer. No changes were made. Tap Install Now to continue without re-downloading, or choose Later."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = SlateTextSecondary
                 )
@@ -458,18 +505,25 @@ fun AppUpdateDialogHost(
                     Text("Install Now", fontWeight = FontWeight.Bold)
                 }
 
-                TextButton(
-                    onClick = { updateViewModel.dismissForLater() },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) {
-                    Text("Later", color = SlateTextSecondary)
+                if (!isMandatory) {
+                    TextButton(
+                        onClick = { updateViewModel.dismissForLater() },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) {
+                        Text("Later", color = SlateTextSecondary)
+                    }
                 }
             }
         }
 
         is AppUpdateUiState.Error -> {
+            val isMandatory = state.release?.isMandatory == true
             AlertDialog(
-                onDismissRequest = { updateViewModel.closeDialog() },
+                onDismissRequest = { if (!isMandatory) updateViewModel.closeDialog() },
+                properties = DialogProperties(
+                    dismissOnBackPress = !isMandatory,
+                    dismissOnClickOutside = !isMandatory
+                ),
                 icon = {
                     Icon(
                         imageVector = Icons.Default.ErrorOutline,
@@ -478,7 +532,7 @@ fun AppUpdateDialogHost(
                         modifier = Modifier.size(34.dp)
                     )
                 },
-                title = { Text("Update Could Not Complete") },
+                title = { Text(if (isMandatory) "Required Update Interrupted" else "Update Could Not Complete") },
                 text = {
                     Surface(
                         color = ErrorContainerLight,
@@ -505,10 +559,14 @@ fun AppUpdateDialogHost(
                         Text("Retry")
                     }
                 },
-                dismissButton = {
-                    TextButton(onClick = { updateViewModel.dismissForLater() }) {
-                        Text("Later")
+                dismissButton = if (!isMandatory) {
+                    {
+                        TextButton(onClick = { updateViewModel.dismissForLater() }) {
+                            Text("Later")
+                        }
                     }
+                } else {
+                    null
                 }
             )
         }

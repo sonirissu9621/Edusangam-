@@ -632,6 +632,37 @@ private fun VerifiedMainAppNavigation(
     val ownChatMessagesState by commViewModel.ownChatMessages.collectAsStateWithLifecycle()
     val commFeedback by commViewModel.feedback.collectAsStateWithLifecycle()
 
+    // Show newly arrived unread notifications in the Android notification bar immediately when app is open
+    // (initial snapshot seeds seen IDs so old notifications are never re-alerted; notificationKey deduplicates with FCM)
+    val seenNotificationIds = remember(userId) { mutableSetOf<String>() }
+    var notificationsSeeded by remember(userId) { mutableStateOf(false) }
+    LaunchedEffect(myNotificationsState) {
+        val list = (myNotificationsState as? UiState.Success)?.data ?: return@LaunchedEffect
+        if (!notificationsSeeded) {
+            list.forEach { n ->
+                val key = n.notificationId.ifBlank { n.id }
+                if (key.isNotBlank()) seenNotificationIds.add(key)
+            }
+            notificationsSeeded = true
+            return@LaunchedEffect
+        }
+        val newlyArrived = list.filter { n ->
+            val key = n.notificationId.ifBlank { n.id }
+            !n.read && key.isNotBlank() && seenNotificationIds.add(key)
+        }
+        for (notif in newlyArrived.take(3)) {
+            val key = notif.notificationId.ifBlank { notif.id }
+            NotificationChannelHelper.showLocalNotification(
+                context = context,
+                title = notif.title,
+                body = notif.message,
+                destinationType = notif.destinationType,
+                destinationId = notif.destinationId,
+                notificationKey = key
+            )
+        }
+    }
+
     // Collect official Cashfree Android SDK callbacks and verify strictly on the Cloudflare Worker backend
     LaunchedEffect(catalogViewModel) {
         CashfreePaymentBridge.events.collect { event ->
@@ -1281,7 +1312,7 @@ private fun VerifiedMainAppNavigation(
                     materials = materials,
                     historyState = historyState,
                     feedback = commFeedback,
-                    cloudFunctionsBaseUrl = gatewayConfig.cloudFunctionsBaseUrl,
+                    cloudFunctionsBaseUrl = gatewayConfig.effectivePushBackendUrl,
                     onSendBroadcast = { title, message, audienceType, targetUids, targetGroup, destType, destId, destLabel ->
                         commViewModel.sendAdminBroadcast(
                             title = title,
@@ -1293,7 +1324,7 @@ private fun VerifiedMainAppNavigation(
                             destinationId = destId,
                             destinationLabel = destLabel,
                             allRegisteredUsers = allUsersForAdmin,
-                            cloudFunctionsBaseUrl = gatewayConfig.cloudFunctionsBaseUrl
+                            cloudFunctionsBaseUrl = gatewayConfig.effectivePushBackendUrl
                         )
                     },
                     onToggleArchive = { id, archived -> commViewModel.toggleArchiveBroadcast(id, archived) },

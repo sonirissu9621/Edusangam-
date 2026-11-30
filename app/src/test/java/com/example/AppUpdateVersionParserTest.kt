@@ -174,4 +174,46 @@ class AppUpdateVersionParserTest {
         assertEquals("512 KB", UpdateVersionParser.formatBytes(512 * 1024L))
         assertEquals("15.0 MB", UpdateVersionParser.formatBytes(15 * 1024 * 1024L))
     }
+
+    @Test
+    fun mandatoryFlag_defaultsToTrueAndRespectsExplicitOptionalOverride() {
+        val defaultReleaseJson = """
+            {
+              "tag_name": "v2.3.0",
+              "name": "EduSangam v2.3.0",
+              "draft": false,
+              "body": "versionCode: 7\n- Mandatory update by default",
+              "assets": [
+                {
+                  "name": "app-release.apk",
+                  "size": 14000000,
+                  "browser_download_url": "https://github.com/sonirissu9621/Edusangam-/releases/download/v2.3.0/app-release.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+        val defaultRelease = UpdateVersionParser.parseGitHubReleaseJson(defaultReleaseJson)
+        assertNotNull(defaultRelease)
+        assertTrue(defaultRelease!!.isMandatory)
+
+        val optionalBodyReleaseJson = """
+            {
+              "tag_name": "v2.3.1",
+              "name": "EduSangam v2.3.1",
+              "draft": false,
+              "body": "versionCode: 8\nmandatory: false\n- Optional UI tweak",
+              "assets": [
+                {
+                  "name": "app-release.apk",
+                  "size": 14000000,
+                  "browser_download_url": "https://github.com/sonirissu9621/Edusangam-/releases/download/v2.3.1/app-release.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+        val optionalRelease = UpdateVersionParser.parseGitHubReleaseJson(optionalBodyReleaseJson)
+        assertNotNull(optionalRelease)
+        assertFalse(optionalRelease!!.isMandatory)
+        assertFalse(optionalRelease.releaseNotes.contains("mandatory:"))
+    }
 }

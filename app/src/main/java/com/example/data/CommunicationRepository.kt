@@ -525,10 +525,11 @@ class CommunicationRepository(
                 batch.commit().await()
             }
 
-            // Trigger Firebase Cloud Function for FCM push delivery if base URL is configured
+            // Trigger FCM status-bar push delivery via Cloudflare Worker (or custom push backend URL)
             var pushViaBackend = false
             var pushNote = "Delivered to ${resolvedUids.size} student in-app inbox(es)."
             val baseUrl = cloudFunctionsBaseUrl.trim().trimEnd('/')
+                .ifBlank { EduSangamConstants.DEFAULT_PAYMENT_WORKER_BASE_URL }
             if (baseUrl.startsWith("https://")) {
                 val pushCall = invokeCloudFunctionBroadcast(
                     baseUrl = baseUrl,
@@ -544,10 +545,14 @@ class CommunicationRepository(
                 )
                 pushCall.onSuccess { sentPushCount ->
                     pushViaBackend = true
-                    pushNote = "Delivered in-app to ${resolvedUids.size} user(s) & pushed to $sentPushCount FCM device(s)."
+                    pushNote = if (sentPushCount > 0) {
+                        "Delivered in-app to ${resolvedUids.size} user(s) & sent to $sentPushCount device notification bar(s)."
+                    } else {
+                        "Delivered in-app to ${resolvedUids.size} user(s). No active push tokens registered yet."
+                    }
                 }.onFailure { err ->
-                    Log.w("CommRepo", "FCM Cloud Function deferred: ${err.localizedMessage}")
-                    pushNote = "Delivered in-app to ${resolvedUids.size} user(s). Push dispatch pending Cloud Functions deployment."
+                    Log.w("CommRepo", "FCM push backend deferred: ${err.localizedMessage}")
+                    pushNote = "Delivered in-app to ${resolvedUids.size} user(s). Notification bar push pending backend deployment."
                 }
             }
 
@@ -611,7 +616,7 @@ class CommunicationRepository(
         destinationLabel: String
     ): Result<Int> = withContext(Dispatchers.IO) {
         try {
-            val idToken = auth.currentUser?.getIdToken(false)?.await()?.token
+            val idToken = auth.currentUser?.getIdToken(true)?.await()?.token
                 ?: return@withContext Result.failure(IllegalStateException("Missing auth token"))
             val bodyJson = JSONObject().apply {
                 put("notificationId", notificationId)
@@ -625,9 +630,15 @@ class CommunicationRepository(
                 put("destinationLabel", destinationLabel)
                 put("skipInboxWrite", true)
             }
+            val endpointUrl = if (baseUrl.contains(".workers.dev", ignoreCase = true)) {
+                "$baseUrl/api/notifications/broadcast"
+            } else {
+                "$baseUrl/sendBroadcastNotification"
+            }
             val request = Request.Builder()
-                .url("$baseUrl/sendBroadcastNotification")
+                .url(endpointUrl)
                 .header("Authorization", "Bearer $idToken")
+                .header("Accept", "application/json")
                 .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
 
