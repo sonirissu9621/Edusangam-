@@ -199,4 +199,51 @@ class PendingOrderResumePolicyTest {
         assertFalse(UserPurchase(paymentStatus = "REVOKED").isVerifiedPurchase)
         assertFalse(UserPurchase(paymentStatus = "").isVerifiedPurchase)
     }
+
+    @Test
+    fun hostedWebCheckoutUrl_buildsSafeWorkerHttpsUrlAndRejectsUntrustedHosts() {
+        val built = com.example.payment.CashfreePaymentManager.buildHostedCheckoutUrl(
+            workerBaseUrl = "https://edusangam-payment.rishabhsoni9621.workers.dev/",
+            orderId = "TXN_EDS_1795986857856_2E8881ED",
+            paymentReference = "PAYREF_51357EE1ED80"
+        )
+        assertEquals(
+            "https://edusangam-payment.rishabhsoni9621.workers.dev/api/payments/checkout?orderId=TXN_EDS_1795986857856_2E8881ED&ref=PAYREF_51357EE1ED80",
+            built
+        )
+
+        // Rejects non-HTTPS worker URLs or malformed orderId/reference
+        assertNull(
+            com.example.payment.CashfreePaymentManager.buildHostedCheckoutUrl(
+                workerBaseUrl = "http://edusangam-payment.rishabhsoni9621.workers.dev",
+                orderId = "TXN_EDS_1234",
+                paymentReference = "PAYREF_51357EE1ED80"
+            )
+        )
+        assertNull(
+            com.example.payment.CashfreePaymentManager.buildHostedCheckoutUrl(
+                workerBaseUrl = "https://edusangam-payment.rishabhsoni9621.workers.dev",
+                orderId = "TXN_EDS_1234",
+                paymentReference = "INVALID_REF"
+            )
+        )
+
+        // Rejects backendCheckoutUrl pointing to a different host (prevents open redirect / phishing)
+        val safeResolved = com.example.payment.CashfreePaymentManager.resolveSafeCheckoutUrl(
+            workerBaseUrl = "https://edusangam-payment.rishabhsoni9621.workers.dev",
+            backendCheckoutUrl = "https://evil.example.com/api/payments/checkout?orderId=TXN_EDS_1234&ref=PAYREF_51357EE1ED80",
+            orderId = "TXN_EDS_1234",
+            paymentReference = "PAYREF_51357EE1ED80"
+        )
+        assertEquals(
+            "https://edusangam-payment.rishabhsoni9621.workers.dev/api/payments/checkout?orderId=TXN_EDS_1234&ref=PAYREF_51357EE1ED80",
+            safeResolved
+        )
+
+        // Deep link return order_id validator rejects XSS / invalid chars
+        assertTrue(com.example.payment.CashfreePaymentManager.isValidReturnOrderId("TXN_EDS_1795986857856_2E8881ED"))
+        assertFalse(com.example.payment.CashfreePaymentManager.isValidReturnOrderId("<script>alert(1)</script>"))
+        assertFalse(com.example.payment.CashfreePaymentManager.isValidReturnOrderId(""))
+    }
 }
+

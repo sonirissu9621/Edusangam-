@@ -43,11 +43,15 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -295,6 +299,7 @@ fun CheckoutScreen(
     activeTransaction: PaymentTransaction? = null,
     onCreateOrder: () -> Unit,
     onRetryOrder: () -> Unit = onCreateOrder,
+    onHostedCheckoutLaunched: (orderId: String) -> Unit = {},
     onVerifyCashfreeOrder: (orderId: String) -> Unit = {},
     onCashfreeLaunchError: (orderId: String, message: String) -> Unit = { _, _ -> },
     onOpenPdfReader: (String) -> Unit = {},
@@ -302,7 +307,27 @@ fun CheckoutScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val isCashfreeReady = gatewayConfig.effectivePaymentWorkerUrl.startsWith("https://")
+
+    // Auto-verify payment status on backend when user returns from Hosted Web Checkout browser
+    DisposableEffect(lifecycleOwner, checkoutState.awaitingBrowserReturn, checkoutState.activeTransactionId, alreadyOwned) {
+        val observer = LifecycleEventObserver { _, event ->
+            val pendingOrderId = checkoutState.activeTransactionId
+            if (event == Lifecycle.Event.ON_RESUME &&
+                checkoutState.awaitingBrowserReturn &&
+                !pendingOrderId.isNullOrBlank() &&
+                !alreadyOwned &&
+                !checkoutState.isVerifyingBackend
+            ) {
+                onVerifyCashfreeOrder(pendingOrderId)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     // Auto-create or restore pending Cashfree order once when checkout opens
     LaunchedEffect(material?.id, isCashfreeReady, alreadyOwned) {
@@ -564,8 +589,10 @@ fun CheckoutScreen(
             } else {
                 // Step 2: Launch Cashfree Hosted Web Checkout & Server Verification
                 val orderId = checkoutState.activeTransactionId
+                val paymentRef = checkoutState.paymentReference ?: activeTransaction?.paymentReference.orEmpty()
                 val sessionId = checkoutState.paymentSessionId ?: activeTransaction?.paymentSessionId.orEmpty()
                 val cfEnv = checkoutState.cfEnvironment.ifBlank { activeTransaction?.cfEnvironment.orEmpty() }
+                val workerBaseUrl = gatewayConfig.effectivePaymentWorkerUrl
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -578,7 +605,7 @@ fun CheckoutScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         StatusPill(
-                            text = if (checkoutState.isVerifyingBackend) "VERIFYING ON SERVER…" else "CASHFREE PG • ${cfEnv.ifBlank { gatewayConfig.effectiveCashfreeEnvironment }}",
+                            text = if (checkoutState.isVerifyingBackend) "VERIFYING ON SERVER…" else "CASHFREE WEB CHECKOUT • ${cfEnv.ifBlank { gatewayConfig.effectiveCashfreeEnvironment }}",
                             containerColor = WarningContainer,
                             contentColor = WarningAmber
                         )
@@ -589,7 +616,7 @@ fun CheckoutScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Order: $orderId • Ref: ${checkoutState.paymentReference ?: activeTransaction?.paymentReference.orEmpty()}",
+                            text = "Order: $orderId • Ref: $paymentRef",
                             style = MaterialTheme.typography.labelSmall,
                             color = GoldDark,
                             textAlign = TextAlign.Center
@@ -600,20 +627,23 @@ fun CheckoutScreen(
                                 if (hostActivity == null) {
                                     onCashfreeLaunchError(orderId, "Unable to access Activity context for Cashfree checkout.")
                                 } else {
-                                    CashfreePaymentManager.launchWebCheckout(
+                                    CashfreePaymentManager.launchHostedWebCheckout(
                                         activity = hostActivity,
+                                        workerBaseUrl = workerBaseUrl,
+                                        backendCheckoutUrl = checkoutState.checkoutUrl,
                                         orderId = orderId,
-                                        paymentSessionId = sessionId,
-                                        environment = cfEnv
-                                    ).onFailure { err ->
+                                        paymentReference = paymentRef
+                                    ).onSuccess {
+                                        onHostedCheckoutLaunched(orderId)
+                                    }.onFailure { err ->
                                         onCashfreeLaunchError(
                                             orderId,
-                                            err.localizedMessage ?: "Failed to launch Cashfree SDK."
+                                            err.localizedMessage ?: "Failed to open Cashfree Hosted Web Checkout."
                                         )
                                     }
                                 }
                             },
-                            enabled = !checkoutState.isProcessing && !checkoutState.isVerifyingBackend && sessionId.isNotBlank(),
+                            enabled = !checkoutState.isProcessing && !checkoutState.isVerifyingBackend && sessionId.isNotBlank() && paymentRef.isNotBlank(),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 52.dp)

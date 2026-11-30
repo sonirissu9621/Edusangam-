@@ -250,6 +250,7 @@ export async function createCashfreeOrder(
     customer,
     orderNote,
     orderTags,
+    returnUrl = "",
   },
   { fetchImpl = fetch } = {}
 ) {
@@ -263,6 +264,7 @@ export async function createCashfreeOrder(
     throw err;
   }
 
+  const cleanReturnUrl = String(returnUrl || "").trim();
   const payload = {
     order_id: orderId,
     order_amount: amountInr,
@@ -270,6 +272,9 @@ export async function createCashfreeOrder(
     customer_details: customer,
     order_note: String(orderNote || "EduSangam Study Material").slice(0, 200),
     order_tags: orderTags || {},
+    ...(cleanReturnUrl.startsWith("https://")
+      ? { order_meta: { return_url: cleanReturnUrl } }
+      : {}),
   };
 
   const resp = await fetchImpl(`${baseUrl}/orders`, {
@@ -413,7 +418,7 @@ function uint8ArrayToBase64(bytes) {
   return btoa(binary);
 }
 
-function timingSafeEqualStrings(a, b) {
+export function timingSafeEqualStrings(a, b) {
   const aBytes = new TextEncoder().encode(String(a || ""));
   const bBytes = new TextEncoder().encode(String(b || ""));
   if (aBytes.length !== bBytes.length || aBytes.length === 0) {

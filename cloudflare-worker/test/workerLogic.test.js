@@ -1107,3 +1107,165 @@ test("9. Request body limits (413), strict CORS allowlist, and /health zero-secr
   );
   assert.equal(hugeResp.status, 413);
 });
+
+// ---------------------------------------------------------------------------
+// 10. Hosted Web Checkout (/api/payments/checkout) & Return (/api/payments/return)
+// ---------------------------------------------------------------------------
+
+test("10. Hosted Web Checkout renders Cashfree JS v3 for valid PENDING order, enforces ref/expiry checks, and sanitizes return deep links", async () => {
+  const { publicKey, privateKey } = await createRsaTestKeys();
+  const nowSec = 1760000000;
+  const nowMs = nowSec * 1000;
+
+  const fs = createInMemoryFirestore({
+    "users/uid_web": {
+      fullName: "Riya Verma",
+      email: "riya@example.com",
+      phone: "9876543210",
+      accountStatus: "active",
+    },
+    "study_materials/mat_web": {
+      title: "BA Education <Unit 1> Notes",
+      priceInr: 49,
+      isFree: false,
+      published: true,
+    },
+    "transactions/TXN_EXPIRED_01": {
+      userId: "uid_web",
+      materialId: "mat_web",
+      materialTitle: "Expired Order",
+      amountInr: 49,
+      paymentReference: "PAYREF_AABBCCDDEEFF",
+      paymentSessionId: "session_old",
+      cfEnvironment: "PRODUCTION",
+      status: "PENDING",
+      expiresAt: new Date(nowMs - 60_000).toISOString(),
+    },
+    "transactions/TXN_DONE_01": {
+      userId: "uid_web",
+      materialId: "mat_web",
+      materialTitle: "Already Paid",
+      amountInr: 49,
+      paymentReference: "PAYREF_112233445566",
+      paymentSessionId: "session_done",
+      cfEnvironment: "PRODUCTION",
+      status: "SUCCESS",
+    },
+  });
+
+  let capturedReturnUrl = "";
+  const worker = createWorkerHandler({
+    nowMsImpl: () => nowMs,
+    verifyIdTokenImpl: (tok, proj) =>
+      verifyFirebaseIdToken(tok, proj, nowSec, { getPublicKey: async () => publicKey }),
+    createFirestoreClientImpl: () => fs,
+    createCashfreeOrderImpl: async (_env, params) => {
+      capturedReturnUrl = params.returnUrl;
+      return {
+        cfOrderId: "cf_web_999",
+        orderId: params.orderId,
+        paymentSessionId: "session_live_hosted_12345",
+        orderStatus: "ACTIVE",
+        orderExpiryTime: new Date(nowMs + 15 * 60 * 1000).toISOString(),
+      };
+    },
+  });
+
+  const token = await signTestJwt(
+    privateKey,
+    { alg: "RS256", typ: "JWT", kid: "k1" },
+    {
+      aud: BASE_SANDBOX_ENV.FIREBASE_PROJECT_ID,
+      iss: `https://securetoken.google.com/${BASE_SANDBOX_ENV.FIREBASE_PROJECT_ID}`,
+      sub: "uid_web",
+      iat: nowSec - 30,
+      auth_time: nowSec - 30,
+      exp: nowSec + 3600,
+    }
+  );
+
+  // 1) create-order passes return_url and returns hosted checkoutUrl
+  const createResp = await worker.fetch(
+    new Request("https://edusangam-payment.rishabhsoni9621.workers.dev/api/payments/create-order", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ materialId: "mat_web" }),
+    }),
+    BASE_SANDBOX_ENV
+  );
+  assert.equal(createResp.status, 200);
+  const created = await createResp.json();
+  assert.equal(
+    capturedReturnUrl,
+    "https://edusangam-payment.rishabhsoni9621.workers.dev/api/payments/return?order_id={order_id}"
+  );
+  assert.ok(
+    created.checkoutUrl.startsWith(
+      "https://edusangam-payment.rishabhsoni9621.workers.dev/api/payments/checkout?orderId="
+    )
+  );
+
+  // 2) Valid hosted checkout URL renders Cashfree JS v3 HTML with escaped title & CSP
+  const checkoutResp = await worker.fetch(new Request(created.checkoutUrl), BASE_SANDBOX_ENV);
+  assert.equal(checkoutResp.status, 200);
+  assert.ok(checkoutResp.headers.get("Content-Security-Policy").includes("https://sdk.cashfree.com"));
+  assert.equal(checkoutResp.headers.get("Referrer-Policy"), "strict-origin-when-cross-origin");
+  const checkoutHtml = await checkoutResp.text();
+  assert.ok(checkoutHtml.includes("https://sdk.cashfree.com/js/v3/cashfree.js"));
+  assert.ok(checkoutHtml.includes("session_live_hosted_12345"));
+  assert.ok(checkoutHtml.includes("BA Education &lt;Unit 1&gt; Notes"));
+  assert.equal(checkoutHtml.includes("<Unit 1>"), false);
+
+  // 3) Mismatched paymentReference is rejected with 403
+  const badRefUrl = `https://edusangam-payment.rishabhsoni9621.workers.dev/api/payments/checkout?orderId=${encodeURIComponent(created.orderId)}&ref=PAYREF_000000000000`;
+  const badRefResp = await worker.fetch(new Request(badRefUrl), BASE_SANDBOX_ENV);
+  assert.equal(badRefResp.status, 403);
+
+  // 4) Expired order is rejected with 410
+  const expiredResp = await worker.fetch(
+    new Request(
+      "https://edusangam-payment.rishabhsoni9621.workers.dev/api/payments/checkout?orderId=TXN_EXPIRED_01&ref=PAYREF_AABBCCDDEEFF"
+    ),
+    BASE_SANDBOX_ENV
+  );
+  assert.equal(expiredResp.status, 410);
+
+  // 5) Already SUCCESS order returns directly to app without reopening Cashfree checkout
+  const doneResp = await worker.fetch(
+    new Request(
+      "https://edusangam-payment.rishabhsoni9621.workers.dev/api/payments/checkout?orderId=TXN_DONE_01&ref=PAYREF_112233445566"
+    ),
+    BASE_SANDBOX_ENV
+  );
+  assert.equal(doneResp.status, 200);
+  const doneHtml = await doneResp.text();
+  assert.ok(doneHtml.includes("Payment Already Verified"));
+  assert.ok(doneHtml.includes("edusangam://payment-return?order_id=TXN_DONE_01"));
+
+  // 6) Return endpoint renders safe deep link and rejects XSS order_id payloads
+  const validReturnResp = await worker.fetch(
+    new Request(
+      `https://edusangam-payment.rishabhsoni9621.workers.dev/api/payments/return?order_id=${encodeURIComponent(created.orderId)}`
+    ),
+    BASE_SANDBOX_ENV
+  );
+  assert.equal(validReturnResp.status, 200);
+  const validReturnHtml = await validReturnResp.text();
+  assert.ok(validReturnHtml.includes(`edusangam://payment-return?order_id=${created.orderId}`));
+  assert.ok(validReturnHtml.includes("package=com.aistudio.edusangam.kqxvmr"));
+
+  const xssReturnResp = await worker.fetch(
+    new Request(
+      "https://edusangam-payment.rishabhsoni9621.workers.dev/api/payments/return?order_id=%3Cscript%3Ealert(1)%3C/script%3E"
+    ),
+    BASE_SANDBOX_ENV
+  );
+  assert.equal(xssReturnResp.status, 200);
+  const xssReturnHtml = await xssReturnResp.text();
+  assert.equal(xssReturnHtml.includes("<script>alert(1)</script>"), false);
+  assert.equal(xssReturnHtml.includes("alert(1)"), false);
+});
+

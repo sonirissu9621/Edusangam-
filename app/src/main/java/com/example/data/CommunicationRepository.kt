@@ -49,7 +49,8 @@ data class CashfreeBackendOrderResult(
     val paymentReference: String,
     val cfEnvironment: String,
     val amountInr: Long,
-    val currency: String
+    val currency: String,
+    val checkoutUrl: String = ""
 )
 
 data class CashfreeVerificationResult(
@@ -706,7 +707,8 @@ class CommunicationRepository(
                         paymentReference = json?.optString("paymentReference").orEmpty(),
                         cfEnvironment = cfEnvironment,
                         amountInr = json?.optLong("amountInr", 0L) ?: 0L,
-                        currency = json?.optString("currency").orEmpty().ifBlank { "INR" }
+                        currency = json?.optString("currency").orEmpty().ifBlank { "INR" },
+                        checkoutUrl = json?.optString("checkoutUrl").orEmpty()
                     )
                 )
             }

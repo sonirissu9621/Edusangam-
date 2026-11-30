@@ -3,31 +3,24 @@ package com.example
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
-import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableStateOf
-import com.cashfree.pg.api.CFPaymentGatewayService
-import com.cashfree.pg.core.api.callback.CFCheckoutResponseCallback
-import com.cashfree.pg.core.api.utils.CFErrorResponse
 import com.example.payment.CashfreePaymentBridge
+import com.example.payment.CashfreePaymentManager
 import com.example.ui.screens.EduSangamApp
 import com.example.ui.screens.PendingNotificationDestination
 import com.example.ui.theme.EduSangamTheme
 
-class MainActivity : ComponentActivity(), CFCheckoutResponseCallback {
+class MainActivity : ComponentActivity() {
     private val pendingNotificationDestination = mutableStateOf<PendingNotificationDestination?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        runCatching {
-            CFPaymentGatewayService.getInstance().setCheckoutCallback(this)
-        }.onFailure { err ->
-            Log.w("MainActivity", "Cashfree checkout callback registration skipped", err)
-        }
         extractNotificationDeepLink(intent)
+        extractPaymentReturnDeepLink(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
@@ -46,23 +39,30 @@ class MainActivity : ComponentActivity(), CFCheckoutResponseCallback {
         super.onNewIntent(intent)
         setIntent(intent)
         extractNotificationDeepLink(intent)
+        extractPaymentReturnDeepLink(intent)
     }
 
     /**
-     * Cashfree SDK callback after checkout finishes.
-     * NEVER unlocks content directly — forwards orderID so the ViewModel requests
-     * authoritative server-side verification from the Cloudflare Worker.
+     * Handles `edusangam://payment-return?order_id=<TXN_ID>` deep links returned after
+     * Cashfree Hosted Web Checkout finishes in the browser.
+     *
+     * SECURITY RULE:
+     * NEVER treats the return deep link or any query parameter as proof of payment.
+     * It ONLY forwards the validated orderId so the ViewModel triggers authoritative
+     * server-side verification via Cloudflare Worker `POST /api/payments/verify-order`.
      */
-    override fun onPaymentVerify(orderID: String) {
-        CashfreePaymentBridge.emitPaymentVerify(orderID)
-    }
-
-    override fun onPaymentFailure(cfErrorResponse: CFErrorResponse, orderID: String) {
-        CashfreePaymentBridge.emitPaymentFailure(
-            orderId = orderID,
-            message = cfErrorResponse.message ?: "Cashfree payment did not complete.",
-            code = cfErrorResponse.code
-        )
+    private fun extractPaymentReturnDeepLink(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (!data.scheme.equals("edusangam", ignoreCase = true)) return
+        if (!data.host.equals("payment-return", ignoreCase = true)) return
+        val orderId = (data.getQueryParameter("order_id")
+            ?: data.getQueryParameter("orderId"))
+            ?.trim()
+            .orEmpty()
+        if (CashfreePaymentManager.isValidReturnOrderId(orderId)) {
+            CashfreePaymentBridge.emitPaymentVerify(orderId)
+        }
+        intent.data = null
     }
 
     private fun extractNotificationDeepLink(intent: Intent?) {

@@ -1015,6 +1015,9 @@ private fun VerifiedMainAppNavigation(
                             }
                         }
                     },
+                    onHostedCheckoutLaunched = { orderId ->
+                        catalogViewModel.markHostedCheckoutLaunched(orderId)
+                    },
                     onVerifyCashfreeOrder = { orderId ->
                         catalogViewModel.verifyCashfreePaymentOnBackend(orderId)
                     },

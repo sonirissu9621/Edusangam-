@@ -4,6 +4,8 @@
  * Endpoints:
  *   GET  /health                     -> Health & configuration readiness check (never leaks secrets)
  *   POST /api/payments/create-order  -> Firebase-authenticated Cashfree PG order creation
+ *   GET  /api/payments/checkout      -> Cashfree Hosted Web Checkout launcher (JS SDK v3) for APK/Web
+ *   GET  /api/payments/return        -> Post-payment return page redirecting back to EduSangam app
  *   POST /api/payments/verify-order  -> Firebase-authenticated server-side Cashfree payment verification
  *   POST /api/payments/webhook       -> Cashfree signed webhook receiver (raw-body Base64 HMAC-SHA256)
  */
@@ -25,6 +27,7 @@ import {
   fetchCashfreeOrder,
   fetchCashfreeOrderPayments,
   parseCashfreeEnv,
+  timingSafeEqualStrings,
   validateCashfreeVerifiedPayment,
   validateCustomerDetails,
   validateWorkerRuntimeConfig,
@@ -32,6 +35,8 @@ import {
 } from "./cashfree.js";
 
 const ID_PATTERN = /^[a-zA-Z0-9_-]{2,128}$/;
+const PAYMENT_REF_PATTERN = /^PAYREF_[A-F0-9]{12}$/i;
+const ANDROID_APP_PACKAGE = "com.aistudio.edusangam.kqxvmr";
 const MAX_JSON_BODY_BYTES = 16 * 1024; // 16 KB
 const MAX_WEBHOOK_BODY_BYTES = 256 * 1024; // 256 KB
 const RATE_WINDOW_MS = 60_000;
@@ -74,6 +79,223 @@ function jsonResponse(request, env, status, body) {
       ...buildCorsHeaders(request, env),
     },
   });
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function safeJsonForHtml(obj) {
+  return JSON.stringify(obj)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
+function resolvePublicWorkerOrigin(request, env) {
+  const configured = String(env?.CHECKOUT_RETURN_BASE_URL || "").trim().replace(/\/+$/, "");
+  if (configured.startsWith("https://")) {
+    return configured;
+  }
+  return new URL(request.url).origin;
+}
+
+function buildAppReturnLinks(orderId) {
+  const safeOrderId = ID_PATTERN.test(String(orderId || "")) ? String(orderId) : "";
+  const query = safeOrderId ? `?order_id=${encodeURIComponent(safeOrderId)}` : "";
+  return {
+    deepLinkUrl: `edusangam://payment-return${query}`,
+    androidIntentUrl: `intent://payment-return${query}#Intent;scheme=edusangam;package=${ANDROID_APP_PACKAGE};end`,
+  };
+}
+
+function htmlResponse(status, html, { allowCashfreeSdk = false } = {}) {
+  const csp = allowCashfreeSdk
+    ? "default-src 'none'; script-src 'unsafe-inline' https://sdk.cashfree.com; connect-src https://api.cashfree.com https://sandbox.cashfree.com https://sdk.cashfree.com; style-src 'unsafe-inline'; frame-src https://*.cashfree.com; form-action https://*.cashfree.com; img-src https://*.cashfree.com data:; base-uri 'none'; frame-ancestors 'none';"
+    : "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none';";
+
+  return new Response(html, {
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": csp,
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+    },
+  });
+}
+
+function buildReturnToAppHtml({
+  orderId = "",
+  title = "Returning to EduSangam",
+  subtitle = "Opening EduSangam to verify your payment securely with our server. Your PDF unlocks only after server-side confirmation.",
+  autoRedirect = true,
+  isError = false,
+}) {
+  const safeOrderId = ID_PATTERN.test(String(orderId || "")) ? String(orderId) : "";
+  const { deepLinkUrl, androidIntentUrl } = buildAppReturnLinks(safeOrderId);
+  const configJson = safeJsonForHtml({ deepLinkUrl, autoRedirect });
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(title)} - EduSangam</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #F4F7FB; color: #0B1F3A; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+    .card { width: 100%; max-width: 420px; background: #FFFFFF; border-radius: 18px; padding: 24px; box-shadow: 0 10px 30px rgba(11, 31, 58, 0.08); border: 1px solid #DCE5F2; text-align: center; }
+    .badge { display: inline-block; padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; letter-spacing: 0.4px; margin-bottom: 14px; background: ${isError ? "#FDECEC" : "#E8F1FD"}; color: ${isError ? "#B42318" : "#153E75"}; }
+    h1 { margin: 0 0 10px; font-size: 20px; }
+    p { margin: 0 0 18px; font-size: 14px; line-height: 1.5; color: #475467; }
+    .order { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #153E75; background: #F0F5FC; padding: 8px 12px; border-radius: 10px; margin-bottom: 18px; word-break: break-all; }
+    .btn { display: block; width: 100%; padding: 14px 16px; border-radius: 12px; text-decoration: none; font-weight: 700; font-size: 15px; background: #153E75; color: #FFFFFF; margin-bottom: 10px; }
+    .btn-alt { display: block; width: 100%; padding: 12px 16px; border-radius: 12px; text-decoration: none; font-weight: 600; font-size: 14px; background: #FFFFFF; color: #153E75; border: 1px solid #C5D5EA; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="badge">EDUSANGAM SECURE PAYMENT</div>
+    <h1>${escapeHtml(title)}</h1>
+    <p>${escapeHtml(subtitle)}</p>
+    ${safeOrderId ? `<div class="order">Order ID: ${escapeHtml(safeOrderId)}</div>` : ""}
+    <a class="btn" href="${escapeHtml(androidIntentUrl)}">Return to EduSangam App</a>
+    <a class="btn-alt" href="${escapeHtml(deepLinkUrl)}">Open via App Link</a>
+  </main>
+  <script id="edusangam-return-config" type="application/json">${configJson}</script>
+  <script>
+    (function () {
+      try {
+        var el = document.getElementById("edusangam-return-config");
+        var cfg = el ? JSON.parse(el.textContent || "{}") : {};
+        if (cfg.autoRedirect && typeof cfg.deepLinkUrl === "string" && cfg.deepLinkUrl.indexOf("edusangam://") === 0) {
+          setTimeout(function () {
+            window.location.replace(cfg.deepLinkUrl);
+          }, 250);
+        }
+      } catch (_) {}
+    })();
+  </script>
+</body>
+</html>`;
+}
+
+function buildHostedCheckoutHtml({
+  orderId,
+  materialTitle,
+  amountInr,
+  paymentSessionId,
+  cfEnvironment,
+}) {
+  const mode = String(cfEnvironment || "").toUpperCase() === "PRODUCTION" ? "production" : "sandbox";
+  const { androidIntentUrl, deepLinkUrl } = buildAppReturnLinks(orderId);
+  const configJson = safeJsonForHtml({
+    paymentSessionId,
+    mode,
+  });
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>EduSangam Secure Checkout</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #F4F7FB; color: #0B1F3A; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+    .card { width: 100%; max-width: 430px; background: #FFFFFF; border-radius: 18px; padding: 24px; box-shadow: 0 10px 30px rgba(11, 31, 58, 0.08); border: 1px solid #DCE5F2; text-align: center; }
+    .badge { display: inline-block; padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #FEF3C7; color: #92400E; margin-bottom: 14px; }
+    h1 { margin: 0 0 8px; font-size: 20px; }
+    .amount { font-size: 28px; font-weight: 800; color: #153E75; margin: 10px 0; }
+    .meta { font-size: 13px; color: #475467; margin-bottom: 16px; line-height: 1.45; }
+    .order { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #153E75; background: #F0F5FC; padding: 8px 12px; border-radius: 10px; margin-bottom: 16px; word-break: break-all; }
+    .status { font-size: 13px; color: #153E75; background: #E8F1FD; padding: 10px 12px; border-radius: 10px; margin-bottom: 16px; }
+    .status.error { color: #B42318; background: #FDECEC; }
+    .btn { display: block; width: 100%; border: 0; cursor: pointer; padding: 14px 16px; border-radius: 12px; font-weight: 700; font-size: 15px; background: #153E75; color: #FFFFFF; margin-bottom: 10px; text-decoration: none; }
+    .btn:disabled { opacity: 0.6; cursor: wait; }
+    .btn-alt { display: block; width: 100%; padding: 12px 16px; border-radius: 12px; text-decoration: none; font-weight: 600; font-size: 14px; background: #FFFFFF; color: #153E75; border: 1px solid #C5D5EA; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="badge">CASHFREE HOSTED CHECKOUT • ${escapeHtml(mode.toUpperCase())}</div>
+    <h1>${escapeHtml(materialTitle || "EduSangam Study Material")}</h1>
+    <div class="amount">&#8377;${escapeHtml(String(amountInr))}</div>
+    <div class="meta">Pay securely via UPI, Cards, NetBanking, or Wallets. After payment, you will return to EduSangam for automatic server verification.</div>
+    <div class="order">Order ID: ${escapeHtml(orderId)}</div>
+    <div id="cf-status" class="status">Launching Cashfree Secure Checkout&hellip;</div>
+    <button id="cf-pay-btn" type="button" class="btn">Continue to Cashfree Payment</button>
+    <a class="btn-alt" href="${escapeHtml(androidIntentUrl)}" data-fallback="${escapeHtml(deepLinkUrl)}">Back to EduSangam App</a>
+  </main>
+  <script id="cf-checkout-config" type="application/json">${configJson}</script>
+  <script src="https://sdk.cashfree.com/js/v3/cashfree.js"></script>
+  <script>
+    (function () {
+      var statusEl = document.getElementById("cf-status");
+      var payBtn = document.getElementById("cf-pay-btn");
+      var cfgEl = document.getElementById("cf-checkout-config");
+      var cfg = {};
+      try {
+        cfg = JSON.parse((cfgEl && cfgEl.textContent) || "{}");
+      } catch (_) {}
+
+      function setStatus(text, isError) {
+        if (!statusEl) return;
+        statusEl.textContent = text;
+        statusEl.className = isError ? "status error" : "status";
+      }
+
+      function startCheckout() {
+        if (typeof window.Cashfree !== "function") {
+          setStatus("Could not load Cashfree checkout script. Please check your internet connection and tap Continue.", true);
+          return;
+        }
+        if (!cfg.paymentSessionId) {
+          setStatus("Missing payment session. Please return to EduSangam and create a fresh order.", true);
+          return;
+        }
+        try {
+          if (payBtn) payBtn.disabled = true;
+          setStatus("Redirecting to Cashfree Secure Payment page...", false);
+          var cashfree = window.Cashfree({ mode: cfg.mode === "production" ? "production" : "sandbox" });
+          cashfree.checkout({
+            paymentSessionId: cfg.paymentSessionId,
+            redirectTarget: "_self"
+          }).then(function (result) {
+            if (payBtn) payBtn.disabled = false;
+            if (result && result.error && result.error.message) {
+              setStatus("Cashfree Checkout Error: " + String(result.error.message), true);
+            }
+          }).catch(function (err) {
+            if (payBtn) payBtn.disabled = false;
+            setStatus("Unable to open Cashfree Checkout: " + String((err && err.message) || "Please try again."), true);
+          });
+        } catch (err) {
+          if (payBtn) payBtn.disabled = false;
+          setStatus("Unable to initialize Cashfree Checkout: " + String((err && err.message) || "Please try again."), true);
+        }
+      }
+
+      if (payBtn) {
+        payBtn.addEventListener("click", startCheckout);
+      }
+      window.addEventListener("load", function () {
+        setTimeout(startCheckout, 150);
+      });
+    })();
+  </script>
+</body>
+</html>`;
 }
 
 async function readBoundedText(request, maxBytes) {
@@ -520,6 +742,10 @@ export function createWorkerHandler({
       });
     }
 
+    const publicOrigin = resolvePublicWorkerOrigin(request, env);
+    const returnUrl = `${publicOrigin}/api/payments/return?order_id={order_id}`;
+    const checkoutUrl = `${publicOrigin}/api/payments/checkout?orderId=${encodeURIComponent(orderId)}&ref=${encodeURIComponent(paymentReference)}`;
+
     // Phase 2: Create order with Cashfree PG API
     let cfOrder;
     try {
@@ -535,6 +761,7 @@ export function createWorkerHandler({
           paymentReference,
           cfEnvironment,
         },
+        returnUrl,
       });
     } catch (cfErr) {
       // Mark the pre-reserved transaction FAILED so no unusable PENDING order lingers
@@ -578,6 +805,7 @@ export function createWorkerHandler({
       paymentSessionId: cfOrder.paymentSessionId,
       paymentReference,
       cfEnvironment,
+      checkoutUrl,
       amountInr,
       currency: "INR",
       materialId,
@@ -585,6 +813,135 @@ export function createWorkerHandler({
       status: "PENDING",
       expiresAt: expiresIso,
     });
+  }
+
+  /**
+   * GET /api/payments/checkout?orderId=<orderId>&ref=<paymentReference>
+   * Hosted Web Checkout launcher using Cashfree official JS SDK v3 (`redirectTarget: "_self"`).
+   * Enables real Cashfree Production/Sandbox payments from direct APK installs without Play Store SDK locks.
+   * Never trusts query params for session ID or environment — reads authoritative order data from Firestore.
+   */
+  async function handleHostedCheckout(request, env) {
+    const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+    checkRateLimit(`checkout:${clientIp}`, 60, nowMsImpl());
+
+    const url = new URL(request.url);
+    const orderId = String(url.searchParams.get("orderId") || "").trim();
+    const ref = String(url.searchParams.get("ref") || "").trim();
+
+    if (!ID_PATTERN.test(orderId) || !PAYMENT_REF_PATTERN.test(ref)) {
+      return htmlResponse(
+        400,
+        buildReturnToAppHtml({
+          title: "Invalid Checkout Link",
+          subtitle: "This payment checkout link is invalid or incomplete. Please return to EduSangam and start checkout again.",
+          autoRedirect: false,
+          isError: true,
+        })
+      );
+    }
+
+    const firestore = getFirestore(env);
+    const txnDoc = await firestore.getDocument(`transactions/${orderId}`);
+    if (!txnDoc.exists || !txnDoc.data) {
+      return htmlResponse(
+        404,
+        buildReturnToAppHtml({
+          title: "Payment Order Not Found",
+          subtitle: "We could not find this payment order. Please return to EduSangam and create a fresh order.",
+          autoRedirect: false,
+          isError: true,
+        })
+      );
+    }
+
+    const txn = txnDoc.data;
+    const storedRef = String(txn.paymentReference || "").trim();
+    if (!storedRef || !timingSafeEqualStrings(storedRef.toUpperCase(), ref.toUpperCase())) {
+      return htmlResponse(
+        403,
+        buildReturnToAppHtml({
+          title: "Unauthorized Checkout Link",
+          subtitle: "This checkout link could not be verified. Please return to EduSangam and tap Pay Now again.",
+          autoRedirect: false,
+          isError: true,
+        })
+      );
+    }
+
+    if (txn.status === "SUCCESS") {
+      return htmlResponse(
+        200,
+        buildReturnToAppHtml({
+          orderId,
+          title: "Payment Already Verified",
+          subtitle: "This payment is already verified on our server. Returning to EduSangam so you can open your unlocked PDF.",
+          autoRedirect: true,
+          isError: false,
+        })
+      );
+    }
+
+    const expiresMs = txn.expiresAt ? Date.parse(String(txn.expiresAt)) : NaN;
+    const isExpired = Number.isFinite(expiresMs) && expiresMs <= nowMsImpl();
+    const sessionId = String(txn.paymentSessionId || "").trim();
+    const cfEnv = String(txn.cfEnvironment || "").trim().toUpperCase();
+
+    if (
+      txn.status !== "PENDING" ||
+      isExpired ||
+      !sessionId ||
+      (cfEnv !== "SANDBOX" && cfEnv !== "PRODUCTION")
+    ) {
+      return htmlResponse(
+        410,
+        buildReturnToAppHtml({
+          orderId,
+          title: "Payment Session Expired",
+          subtitle: "This payment order is no longer active. Please return to EduSangam and tap Create Fresh Payment Order.",
+          autoRedirect: false,
+          isError: true,
+        })
+      );
+    }
+
+    return htmlResponse(
+      200,
+      buildHostedCheckoutHtml({
+        orderId,
+        materialTitle: String(txn.materialTitle || "EduSangam Study Material").slice(0, 200),
+        amountInr: Number(txn.amountInr) || 0,
+        paymentSessionId: sessionId,
+        cfEnvironment: cfEnv,
+      }),
+      { allowCashfreeSdk: true }
+    );
+  }
+
+  /**
+   * GET /api/payments/return?order_id=<orderId>
+   * Cashfree redirects here after hosted checkout finishes.
+   * NEVER unlocks or trusts query parameters as proof of payment — simply bounces the user
+   * back to the EduSangam app so the app triggers server-side `/api/payments/verify-order`.
+   */
+  function handleCheckoutReturn(request) {
+    const url = new URL(request.url);
+    const rawOrderId = String(
+      url.searchParams.get("order_id") || url.searchParams.get("orderId") || ""
+    ).trim();
+    const validOrderId = ID_PATTERN.test(rawOrderId) ? rawOrderId : "";
+
+    return htmlResponse(
+      200,
+      buildReturnToAppHtml({
+        orderId: validOrderId,
+        title: "Payment Step Completed",
+        subtitle:
+          "Returning you to EduSangam to verify payment status with our server. Your PDF unlocks automatically once verified.",
+        autoRedirect: true,
+        isError: false,
+      })
+    );
   }
 
   /**
@@ -1084,11 +1441,20 @@ export function createWorkerHandler({
             ok: configStatus.valid,
             service: "edusangam-payment",
             environment: configStatus.environment,
+            hostedWebCheckout: true,
             configValid: configStatus.valid,
             cashfreeConfigured: configStatus.cashfreeConfigured,
             firebaseConfigured: configStatus.firebaseConfigured,
             issues: configStatus.issues,
           });
+        }
+
+        if (request.method === "GET" && path === "/api/payments/checkout") {
+          return await handleHostedCheckout(request, env);
+        }
+
+        if (request.method === "GET" && path === "/api/payments/return") {
+          return handleCheckoutReturn(request);
         }
 
         if (request.method === "POST" && path === "/api/payments/create-order") {

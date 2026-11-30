@@ -18,6 +18,7 @@ import com.example.model.SupportContactConfig
 import com.example.model.UiState
 import com.example.model.University
 import com.example.model.UserPurchase
+import com.example.payment.CashfreePaymentManager
 import com.example.payment.PendingOrderResumePolicy
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -40,6 +41,8 @@ data class CheckoutUiState(
     val paymentReference: String? = null,
     val cashfreeOrderId: String? = null,
     val paymentSessionId: String? = null,
+    val checkoutUrl: String? = null,
+    val awaitingBrowserReturn: Boolean = false,
     val cfEnvironment: String = "",
     val lastStatus: String? = null,
     val message: String? = null,
@@ -180,6 +183,11 @@ class CatalogViewModel(
                 )
                 if (resumed != null) {
                     val resumable = resumed.transaction
+                    val resumedCheckoutUrl = CashfreePaymentManager.buildHostedCheckoutUrl(
+                        workerBaseUrl = effectiveWorkerUrl,
+                        orderId = resumable.id,
+                        paymentReference = resumable.paymentReference
+                    )
                     _checkoutState.update {
                         it.copy(
                             isProcessing = false,
@@ -187,6 +195,8 @@ class CatalogViewModel(
                             paymentReference = resumable.paymentReference.ifBlank { null },
                             cashfreeOrderId = resumable.cashfreeOrderId.ifBlank { null },
                             paymentSessionId = resumable.paymentSessionId.ifBlank { null },
+                            checkoutUrl = resumedCheckoutUrl,
+                            awaitingBrowserReturn = false,
                             cfEnvironment = resumed.resolvedEnvironment.orEmpty(),
                             lastStatus = resumable.status,
                             isCashfreeOrder = true,
@@ -209,6 +219,8 @@ class CatalogViewModel(
                         isProcessing = false,
                         activeTransactionId = null,
                         paymentSessionId = null,
+                        checkoutUrl = null,
+                        awaitingBrowserReturn = false,
                         isCashfreeOrder = false,
                         isError = true,
                         message = "Cashfree payment service is temporarily unavailable. Please try again in a moment."
@@ -222,6 +234,12 @@ class CatalogViewModel(
                 materialId = material.id
             )
             cfRes.onSuccess { order ->
+                val resolvedCheckoutUrl = CashfreePaymentManager.resolveSafeCheckoutUrl(
+                    workerBaseUrl = effectiveWorkerUrl,
+                    backendCheckoutUrl = order.checkoutUrl,
+                    orderId = order.orderId,
+                    paymentReference = order.paymentReference
+                )
                 _checkoutState.update {
                     it.copy(
                         isProcessing = false,
@@ -229,10 +247,12 @@ class CatalogViewModel(
                         paymentReference = order.paymentReference,
                         cashfreeOrderId = order.cfOrderId.ifBlank { null },
                         paymentSessionId = order.paymentSessionId,
+                        checkoutUrl = resolvedCheckoutUrl,
+                        awaitingBrowserReturn = false,
                         cfEnvironment = order.cfEnvironment,
                         lastStatus = "PENDING",
                         isCashfreeOrder = true,
-                        message = "Cashfree order ${order.orderId} ready (₹${order.amountInr}). Tap Pay Now via Cashfree below — your PDF unlocks automatically after server-side verification.",
+                        message = "Cashfree order ${order.orderId} ready (₹${order.amountInr}). Tap Pay Now via Cashfree below to open secure Hosted Web Checkout — your PDF unlocks automatically after server-side verification.",
                         isError = false
                     )
                 }
@@ -242,6 +262,8 @@ class CatalogViewModel(
                         isProcessing = false,
                         activeTransactionId = null,
                         paymentSessionId = null,
+                        checkoutUrl = null,
+                        awaitingBrowserReturn = false,
                         isCashfreeOrder = false,
                         isError = true,
                         message = err.localizedMessage?.takeIf { msg -> msg.isNotBlank() }
@@ -252,9 +274,22 @@ class CatalogViewModel(
         }
     }
 
+    fun markHostedCheckoutLaunched(orderId: String) {
+        val cleanOrderId = orderId.trim()
+        if (cleanOrderId.isBlank()) return
+        _checkoutState.update {
+            it.copy(
+                activeTransactionId = it.activeTransactionId ?: cleanOrderId,
+                awaitingBrowserReturn = true,
+                isError = false,
+                message = "Cashfree Hosted Web Checkout opened in your browser. Complete payment and return to EduSangam — verification runs automatically."
+            )
+        }
+    }
+
     /**
-     * Triggered after Cashfree Android SDK invokes `onPaymentVerify(orderId)` OR when the user
-     * taps "Verify Payment Status".
+     * Triggered after Cashfree Hosted Web Checkout returns via deep link / browser resume,
+     * OR when the user taps "Verify Payment Status".
      * NEVER unlocks the PDF locally! Calls Cloudflare Worker `/api/payments/verify-order`,
      * which independently queries Cashfree's server API and writes the Firestore purchase entitlement.
      */
@@ -266,6 +301,7 @@ class CatalogViewModel(
             _checkoutState.update {
                 it.copy(
                     isVerifyingBackend = false,
+                    awaitingBrowserReturn = false,
                     isError = true,
                     message = "Payment backend URL is not configured. Waiting for server webhook confirmation."
                 )
@@ -277,6 +313,7 @@ class CatalogViewModel(
             _checkoutState.update {
                 it.copy(
                     isVerifyingBackend = true,
+                    awaitingBrowserReturn = false,
                     activeTransactionId = it.activeTransactionId ?: cleanOrderId,
                     isError = false,
                     message = "Confirming payment with Cashfree backend server…"
