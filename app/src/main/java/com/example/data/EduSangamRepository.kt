@@ -25,6 +25,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 sealed interface DeviceRegistrationOutcome {
@@ -84,8 +86,11 @@ class EduSangamRepository(
             return true
         }
         return try {
-            val snap = db.collection("admins").document(uid).get().await()
-            snap.exists()
+            val adminDocRef = db.collection("admins").document(uid)
+            val snap = withTimeoutOrNull(6_000L) {
+                adminDocRef.get().await()
+            } ?: runCatching { adminDocRef.get(Source.CACHE).await() }.getOrNull()
+            snap?.exists() == true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -182,7 +187,19 @@ class EduSangamRepository(
         val docRef = db.collection("users").document(uid)
 
         return try {
-            val snap = docRef.get().await()
+            // Bounded server fetch first; fall back to local Firestore cache if network is slow or offline
+            val snap = withTimeoutOrNull(8_000L) {
+                runCatching { docRef.get(Source.SERVER).await() }.getOrNull()
+            } ?: runCatching {
+                docRef.get(Source.CACHE).await()
+            }.getOrNull() ?: withTimeoutOrNull(5_000L) {
+                docRef.get().await()
+            } ?: return Result.failure(
+                IllegalStateException(
+                    "Unable to reach EduSangam servers right now. Please check your internet connection and tap Retry."
+                )
+            )
+
             if (!snap.exists()) {
                 return Result.success(
                     DeviceRegistrationOutcome.NeedsOnboarding(
@@ -202,7 +219,7 @@ class EduSangamRepository(
 
             // Case A: Super Admin authorized a device reset (registeredDeviceId == "") -> bind this device once
             if (profile.registeredDeviceId.isBlank()) {
-                docRef.update(
+                val bindTask = docRef.update(
                     mapOf(
                         "registeredDeviceId" to device.deviceIdHash,
                         "registeredDeviceName" to device.deviceDisplayName,
@@ -210,8 +227,9 @@ class EduSangamRepository(
                         "lastLoginAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
-                logSecurityEvent(
+                )
+                withTimeoutOrNull(6_000L) { bindTask.await() }
+                logSecurityEventAsync(
                     userId = uid,
                     userEmail = email,
                     eventType = "DEVICE_BOUND",
@@ -233,7 +251,7 @@ class EduSangamRepository(
 
             // Case B: Different device trying to log in -> STRICTLY DENY!
             if (profile.registeredDeviceId != device.deviceIdHash) {
-                logSecurityEvent(
+                logSecurityEventAsync(
                     userId = uid,
                     userEmail = email,
                     eventType = "DEVICE_MISMATCH_DENIED",
@@ -250,15 +268,16 @@ class EduSangamRepository(
                 )
             }
 
-            // Case C: Matching registered device -> issue fresh single-session token
-            docRef.update(
+            // Case C: Matching registered device -> queue session update (bounded wait so slow/offline networks never hang startup)
+            val sessionUpdateTask = docRef.update(
                 mapOf(
                     "activeSessionId" to newSessionId,
                     "lastLoginAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
-            logSecurityEvent(
+            )
+            withTimeoutOrNull(4_000L) { sessionUpdateTask.await() }
+            logSecurityEventAsync(
                 userId = uid,
                 userEmail = email,
                 eventType = "LOGIN_VERIFIED",
@@ -539,6 +558,33 @@ class EduSangamRepository(
         }
     }
 
+    private fun logSecurityEventAsync(
+        userId: String,
+        userEmail: String,
+        eventType: String,
+        deviceId: String,
+        deviceName: String,
+        details: String
+    ) {
+        val logId = "log_${UUID.randomUUID().toString().replace("-", "").take(18)}"
+        val payload = mapOf(
+            "userId" to sanitizeId(userId),
+            "userEmail" to userEmail.ifBlank { "user@edusangam.app" }.take(200),
+            "eventType" to eventType,
+            "deviceId" to deviceId.take(128),
+            "deviceName" to deviceName.take(120),
+            "details" to details.take(500),
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+        runCatching {
+            db.collection("security_logs").document(logId)
+                .set(payload)
+                .addOnFailureListener { e ->
+                    handleFirestoreError(e, OperationType.CREATE, "security_logs/$logId")
+                }
+        }
+    }
+
     suspend fun logSecurityEvent(
         userId: String,
         userEmail: String,
@@ -558,7 +604,9 @@ class EduSangamRepository(
             "createdAt" to FieldValue.serverTimestamp()
         )
         runCatching {
-            db.collection("security_logs").document(logId).set(payload).await()
+            withTimeoutOrNull(4_000L) {
+                db.collection("security_logs").document(logId).set(payload).await()
+            }
         }.onFailure { e ->
             if (e is CancellationException) throw e
             handleFirestoreError(e, OperationType.CREATE, "security_logs/$logId")

@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface SessionStatus {
     data object Checking : SessionStatus
@@ -56,6 +57,7 @@ class SessionViewModel(
 
     private var activeSessionId: String? = null
     private var isVerifiedAdmin: Boolean = false
+    private var verificationJob: Job? = null
     private var profileWatcherJob: Job? = null
 
     init {
@@ -63,11 +65,25 @@ class SessionViewModel(
     }
 
     fun verifySessionAndDevice() {
-        viewModelScope.launch {
+        verificationJob?.cancel()
+        verificationJob = viewModelScope.launch {
             _uiState.update { it.copy(status = SessionStatus.Checking, feedbackMessage = null) }
-            val adminFlag = repository.checkIsSuperAdmin(currentUserId, currentEmail, emailVerified)
-            isVerifiedAdmin = adminFlag
-            repository.verifyOrInspectUserDevice(deviceIdentity, adminFlag)
+            val outcomeResult = withTimeoutOrNull(15_000L) {
+                val adminFlag = repository.checkIsSuperAdmin(currentUserId, currentEmail, emailVerified)
+                isVerifiedAdmin = adminFlag
+                repository.verifyOrInspectUserDevice(deviceIdentity, adminFlag)
+            }
+            if (outcomeResult == null) {
+                _uiState.update {
+                    it.copy(
+                        status = SessionStatus.Error(
+                            "Verification timed out due to slow or unstable internet. Please check your connection and tap Retry."
+                        )
+                    )
+                }
+                return@launch
+            }
+            outcomeResult
                 .onSuccess { outcome ->
                     when (outcome) {
                         is DeviceRegistrationOutcome.NeedsOnboarding -> {
@@ -98,7 +114,7 @@ class SessionViewModel(
                         }
                         is DeviceRegistrationOutcome.Verified -> {
                             activeSessionId = outcome.sessionId
-                            val accessLevel = if (adminFlag) AccessLevel.SUPER_ADMIN else AccessLevel.REGISTERED_USER
+                            val accessLevel = if (isVerifiedAdmin) AccessLevel.SUPER_ADMIN else AccessLevel.REGISTERED_USER
                             _uiState.update {
                                 it.copy(
                                     status = SessionStatus.Active(
@@ -265,6 +281,7 @@ class SessionViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        verificationJob?.cancel()
         profileWatcherJob?.cancel()
     }
 }
