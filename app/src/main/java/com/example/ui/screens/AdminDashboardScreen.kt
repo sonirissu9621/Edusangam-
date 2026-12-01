@@ -252,7 +252,15 @@ fun SuperAdminDashboardScreen(
             semesters = semesters,
             subjects = subjects,
             isBusy = actionState.isBusy,
-            onDismiss = { showUploadPdfDialog = false; replacingPdf = null; uploadInitialIsPyq = false },
+            uploadProgressText = actionState.uploadProgressText,
+            uploadProgressFraction = actionState.uploadProgressFraction,
+            uploadErrorMessage = if (actionState.isError) actionState.message else null,
+            onDismiss = {
+                adminViewModel.cancelActivePdfUpload()
+                showUploadPdfDialog = false
+                replacingPdf = null
+                uploadInitialIsPyq = false
+            },
             onUpload = { uid, pid, yid, sid, subId, title, desc, price, pub, matType, isFree, examYear, bundle ->
                 adminViewModel.uploadOrReplacePdf(
                     existingMaterialId = replacingPdf?.id,

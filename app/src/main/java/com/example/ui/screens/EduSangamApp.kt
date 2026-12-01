@@ -471,9 +471,10 @@ private fun AuthenticatedEduSangamShell(
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
                 SessionViewModel(
-                    repository = EduSangamRepository(db),
+                    repository = EduSangamRepository(db, databaseId = databaseId),
                     currentUserId = userId,
                     currentEmail = userEmail,
                     emailVerified = emailVerified,
@@ -594,8 +595,9 @@ private fun VerifiedMainAppNavigation(
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
-                CatalogViewModel(EduSangamRepository(db), userId, isSuperAdmin, CommunicationRepository(db))
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                CatalogViewModel(EduSangamRepository(db, databaseId = databaseId), userId, isSuperAdmin, CommunicationRepository(db))
             }
         }
     )
@@ -617,8 +619,9 @@ private fun VerifiedMainAppNavigation(
             factory = viewModelFactory {
                 initializer {
                     val app = checkNotNull(this[APPLICATION_KEY])
-                    val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
-                    AdminViewModel(EduSangamRepository(db))
+                    val databaseId = app.getString(R.string.firestore_database_id)
+                    val db = FirebaseFirestore.getInstance(databaseId)
+                    AdminViewModel(EduSangamRepository(db, databaseId = databaseId))
                 }
             }
         )

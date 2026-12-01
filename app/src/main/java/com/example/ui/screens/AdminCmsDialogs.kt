@@ -32,6 +32,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -39,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -424,6 +426,9 @@ fun AdminPdfUploadDialog(
     semesters: List<Semester>,
     subjects: List<Subject>,
     isBusy: Boolean,
+    uploadProgressText: String? = null,
+    uploadProgressFraction: Float? = null,
+    uploadErrorMessage: String? = null,
     onDismiss: () -> Unit,
     onUpload: (
         universityId: String,
@@ -535,9 +540,15 @@ fun AdminPdfUploadDialog(
 
     AlertDialog(
         onDismissRequest = {
-            validatedBundle?.previewFile?.delete()
-            onDismiss()
+            if (!isBusy) {
+                validatedBundle?.previewFile?.delete()
+                onDismiss()
+            }
         },
+        properties = DialogProperties(
+            dismissOnBackPress = !isBusy,
+            dismissOnClickOutside = !isBusy
+        ),
         title = {
             Text(
                 when {
@@ -695,6 +706,50 @@ fun AdminPdfUploadDialog(
                     )
                 }
                 SwitchRow("Publish Immediately", published) { published = it }
+
+                if (isBusy) {
+                    Surface(
+                        color = GoldContainerLight,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = uploadProgressText ?: "Uploading PDF to private vault…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NavyDeep
+                            )
+                            if (uploadProgressFraction != null) {
+                                LinearProgressIndicator(
+                                    progress = { uploadProgressFraction },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = RoyalBluePrimary
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = RoyalBluePrimary
+                                )
+                            }
+                        }
+                    }
+                } else if (!uploadErrorMessage.isNullOrBlank()) {
+                    Surface(
+                        color = ErrorContainerLight,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = uploadErrorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ErrorCrimson,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
             }
         },
         confirmButton = {

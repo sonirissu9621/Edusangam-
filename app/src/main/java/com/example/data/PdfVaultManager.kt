@@ -21,8 +21,8 @@ data class ValidatedPdfBundle(
 )
 
 object PdfVaultManager {
-    // 420 KB raw bytes => ~560 KB Base64 string per Firestore document (safely under 800 KB rule & 1 MB doc limit)
-    private const val RAW_CHUNK_SIZE_BYTES = 420 * 1024
+    // 300 KB raw bytes => ~400 KB Base64 string per Firestore document (faster on mobile networks & <= 86 chunks for 25 MB)
+    private const val RAW_CHUNK_SIZE_BYTES = 300 * 1024
     private const val MAX_PDF_SIZE_BYTES = 25 * 1024 * 1024 // 25 MB safety bound
 
     /**
@@ -65,6 +65,12 @@ object PdfVaultManager {
             }
 
             val secureDir = File(context.cacheDir, "secure_reader").apply { mkdirs() }
+            // Remove older admin preview files so repeated uploads never accumulate cache storage
+            secureDir.listFiles()?.forEach { file ->
+                if (file.name.startsWith("admin_preview_")) {
+                    runCatching { file.delete() }
+                }
+            }
             val previewFile = File(secureDir, "admin_preview_${System.currentTimeMillis()}.pdf")
             FileOutputStream(previewFile).use { it.write(rawBytes) }
 

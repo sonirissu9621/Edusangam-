@@ -50,13 +50,25 @@ sealed interface DeviceRegistrationOutcome {
 
 class EduSangamRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val databaseId: String = ""
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
+        db = FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        ),
+        databaseId = context.applicationContext.getString(R.string.firestore_database_id)
     )
+
+    private val pdfRestUploader: PdfVaultRestUploader? by lazy {
+        val projectId = runCatching { db.app.options.projectId.orEmpty().trim() }.getOrDefault("")
+        val resolvedDbId = databaseId.trim()
+        if (projectId.isNotBlank() && resolvedDbId.isNotBlank()) {
+            PdfVaultRestUploader(auth = auth, projectId = projectId, databaseId = resolvedDbId)
+        } else {
+            null
+        }
+    }
 
     private fun requireUserId(): String =
         auth.currentUser?.uid
@@ -1336,7 +1348,8 @@ class EduSangamRepository(
         pdfBundle: ValidatedPdfBundle,
         materialType: String = "NOTES",
         isFree: Boolean = false,
-        examYear: String = ""
+        examYear: String = "",
+        onProgress: (uploadedSteps: Int, totalSteps: Int, statusText: String) -> Unit = { _, _, _ -> }
     ): Result<String> {
         val materialId = existingMaterialId?.takeIf { it.isNotBlank() }
             ?: "mat_${UUID.randomUUID().toString().replace("-", "").take(14)}"
@@ -1349,82 +1362,131 @@ class EduSangamRepository(
             val adminUid = requireUserId()
             val adminEmail = auth.currentUser?.email.orEmpty().ifBlank { "admin@edusangam.app" }
 
-            // Delete old chunks if replacing an existing PDF
+            val restUploader = pdfRestUploader
+            if (restUploader != null && restUploader.isConfigured) {
+                val restResult = restUploader.uploadStudyMaterialWithChunks(
+                    materialId = materialId,
+                    isReplacingExisting = !existingMaterialId.isNullOrBlank(),
+                    universityId = universityId,
+                    programmeId = programmeId,
+                    academicYearId = academicYearId,
+                    semesterId = semesterId,
+                    subjectId = subjectId,
+                    title = title,
+                    description = description,
+                    priceInr = effectivePrice,
+                    published = published,
+                    pdfBundle = pdfBundle,
+                    materialType = normalizedType,
+                    isFree = effectiveFree,
+                    examYear = cleanExamYear,
+                    adminUid = adminUid,
+                    onProgress = onProgress
+                )
+                if (restResult.isSuccess) {
+                    logSecurityEventAsync(
+                        userId = adminUid,
+                        userEmail = adminEmail,
+                        eventType = "PDF_UPLOADED",
+                        deviceId = "admin_console",
+                        deviceName = "Super Admin Console",
+                        details = "${if (existingMaterialId == null) "Uploaded" else "Replaced"} $normalizedType '$title' (${if (effectiveFree) "FREE" else "₹$effectivePrice"}, ${pdfBundle.pageCount} pages)"
+                    )
+                }
+                return restResult
+            }
+
+            // Fallback path (only if databaseId was not supplied) with bounded per-chunk timeouts
+            val totalSteps = pdfBundle.base64Chunks.size + 1
             if (!existingMaterialId.isNullOrBlank()) {
-                val oldChunks = db.collection("pdf_vault").document(materialId)
-                    .collection("chunks").get().await()
-                for (doc in oldChunks.documents) {
-                    doc.reference.delete().await()
+                val oldChunks = withTimeoutOrNull(20_000L) {
+                    db.collection("pdf_vault").document(materialId)
+                        .collection("chunks").get().await()
+                }
+                if (oldChunks != null) {
+                    for (doc in oldChunks.documents) {
+                        withTimeoutOrNull(15_000L) { doc.reference.delete().await() }
+                    }
                 }
             }
 
-            // Write new Base64 chunks into private Firestore vault
             pdfBundle.base64Chunks.forEachIndexed { idx, chunkBase64 ->
-                db.collection("pdf_vault").document(materialId)
-                    .collection("chunks").document("chunk_$idx")
-                    .set(
-                        mapOf(
-                            "materialId" to materialId,
-                            "chunkIndex" to idx.toLong(),
-                            "payloadBase64" to chunkBase64,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
+                onProgress(idx, totalSteps, "Uploading PDF chunk ${idx + 1} of ${pdfBundle.base64Chunks.size}…")
+                val writeResult = withTimeoutOrNull(35_000L) {
+                    db.collection("pdf_vault").document(materialId)
+                        .collection("chunks").document("chunk_$idx")
+                        .set(
+                            mapOf(
+                                "materialId" to materialId,
+                                "chunkIndex" to idx.toLong(),
+                                "payloadBase64" to chunkBase64,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                } ?: throw IllegalStateException(
+                    "Timed out uploading PDF chunk ${idx + 1}/${pdfBundle.base64Chunks.size}. Check your internet connection and retry."
+                )
+                writeResult
             }
 
+            onProgress(pdfBundle.base64Chunks.size, totalSteps, "Publishing study material metadata…")
             val ref = db.collection("study_materials").document(materialId)
             val generatedProductId = "PROD_${materialId.uppercase().take(24)}"
             val storagePath = "protected_pdfs/$materialId/document.pdf"
             if (existingMaterialId.isNullOrBlank()) {
-                ref.set(
-                    mapOf(
-                        "universityId" to universityId,
-                        "programmeId" to programmeId,
-                        "academicYearId" to academicYearId,
-                        "semesterId" to semesterId,
-                        "subjectId" to subjectId,
-                        "productId" to generatedProductId,
-                        "category" to normalizedType,
-                        "storagePath" to storagePath,
-                        "title" to title.trim().take(200),
-                        "description" to description.trim().take(1000),
-                        "priceInr" to effectivePrice,
-                        "materialType" to normalizedType,
-                        "isFree" to effectiveFree,
-                        "examYear" to cleanExamYear,
-                        "pageCount" to pdfBundle.pageCount.toLong().coerceAtLeast(1L),
-                        "fileSizeBytes" to pdfBundle.fileSizeBytes.coerceAtLeast(1L),
-                        "chunkCount" to pdfBundle.base64Chunks.size.toLong().coerceAtLeast(1L),
-                        "sha256Checksum" to pdfBundle.sha256Checksum,
-                        "published" to published,
-                        "uploadedBy" to adminUid,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                withTimeoutOrNull(25_000L) {
+                    ref.set(
+                        mapOf(
+                            "universityId" to universityId,
+                            "programmeId" to programmeId,
+                            "academicYearId" to academicYearId,
+                            "semesterId" to semesterId,
+                            "subjectId" to subjectId,
+                            "productId" to generatedProductId,
+                            "category" to normalizedType,
+                            "storagePath" to storagePath,
+                            "title" to title.trim().take(200),
+                            "description" to description.trim().take(1000),
+                            "priceInr" to effectivePrice,
+                            "materialType" to normalizedType,
+                            "isFree" to effectiveFree,
+                            "examYear" to cleanExamYear,
+                            "pageCount" to pdfBundle.pageCount.toLong().coerceAtLeast(1L),
+                            "fileSizeBytes" to pdfBundle.fileSizeBytes.coerceAtLeast(1L),
+                            "chunkCount" to pdfBundle.base64Chunks.size.toLong().coerceAtLeast(1L),
+                            "sha256Checksum" to pdfBundle.sha256Checksum,
+                            "published" to published,
+                            "uploadedBy" to adminUid,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } ?: throw IllegalStateException("Timed out saving PDF metadata. Check your internet connection and retry.")
             } else {
-                ref.update(
-                    mapOf(
-                        "category" to normalizedType,
-                        "storagePath" to storagePath,
-                        "title" to title.trim().take(200),
-                        "description" to description.trim().take(1000),
-                        "priceInr" to effectivePrice,
-                        "materialType" to normalizedType,
-                        "isFree" to effectiveFree,
-                        "examYear" to cleanExamYear,
-                        "pageCount" to pdfBundle.pageCount.toLong().coerceAtLeast(1L),
-                        "fileSizeBytes" to pdfBundle.fileSizeBytes.coerceAtLeast(1L),
-                        "chunkCount" to pdfBundle.base64Chunks.size.toLong().coerceAtLeast(1L),
-                        "sha256Checksum" to pdfBundle.sha256Checksum,
-                        "published" to published,
-                        "uploadedBy" to adminUid,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                withTimeoutOrNull(25_000L) {
+                    ref.update(
+                        mapOf(
+                            "category" to normalizedType,
+                            "storagePath" to storagePath,
+                            "title" to title.trim().take(200),
+                            "description" to description.trim().take(1000),
+                            "priceInr" to effectivePrice,
+                            "materialType" to normalizedType,
+                            "isFree" to effectiveFree,
+                            "examYear" to cleanExamYear,
+                            "pageCount" to pdfBundle.pageCount.toLong().coerceAtLeast(1L),
+                            "fileSizeBytes" to pdfBundle.fileSizeBytes.coerceAtLeast(1L),
+                            "chunkCount" to pdfBundle.base64Chunks.size.toLong().coerceAtLeast(1L),
+                            "sha256Checksum" to pdfBundle.sha256Checksum,
+                            "published" to published,
+                            "uploadedBy" to adminUid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } ?: throw IllegalStateException("Timed out updating PDF metadata. Check your internet connection and retry.")
             }
 
-            logSecurityEvent(
+            logSecurityEventAsync(
                 userId = adminUid,
                 userEmail = adminEmail,
                 eventType = "PDF_UPLOADED",
@@ -1432,6 +1494,7 @@ class EduSangamRepository(
                 deviceName = "Super Admin Console",
                 details = "${if (existingMaterialId == null) "Uploaded" else "Replaced"} $normalizedType '$title' (${if (effectiveFree) "FREE" else "₹$effectivePrice"}, ${pdfBundle.pageCount} pages)"
             )
+            onProgress(totalSteps, totalSteps, "Upload complete!")
             Result.success(materialId)
         } catch (e: CancellationException) {
             throw e

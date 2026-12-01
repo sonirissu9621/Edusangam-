@@ -14,6 +14,7 @@ import com.example.model.UiState
 import com.example.model.UserProfile
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -28,7 +29,9 @@ import kotlinx.coroutines.launch
 data class AdminActionState(
     val isBusy: Boolean = false,
     val message: String? = null,
-    val isError: Boolean = false
+    val isError: Boolean = false,
+    val uploadProgressText: String? = null,
+    val uploadProgressFraction: Float? = null
 )
 
 class AdminViewModel(
@@ -70,8 +73,27 @@ class AdminViewModel(
     private val _actionState = MutableStateFlow(AdminActionState())
     val actionState: StateFlow<AdminActionState> = _actionState.asStateFlow()
 
+    private var activePdfUploadJob: Job? = null
+
     fun clearMessage() {
         _actionState.update { it.copy(message = null, isError = false) }
+    }
+
+    fun cancelActivePdfUpload() {
+        val hadActive = activePdfUploadJob?.isActive == true
+        activePdfUploadJob?.cancel()
+        activePdfUploadJob = null
+        if (hadActive || _actionState.value.isBusy) {
+            _actionState.update {
+                it.copy(
+                    isBusy = false,
+                    uploadProgressText = null,
+                    uploadProgressFraction = null,
+                    message = if (hadActive) "PDF upload cancelled." else it.message,
+                    isError = false
+                )
+            }
+        }
     }
 
     private fun runAdminTask(successMsg: String, block: suspend () -> Result<*>) {
@@ -224,38 +246,82 @@ class AdminViewModel(
         examYear: String = "",
         onComplete: () -> Unit
     ) {
-        viewModelScope.launch {
-            _actionState.update { it.copy(isBusy = true, message = "Encrypting & uploading PDF to private vault…", isError = false) }
-            repository.uploadOrReplaceStudyMaterialPdf(
-                existingMaterialId = existingMaterialId,
-                universityId = universityId,
-                programmeId = programmeId,
-                academicYearId = academicYearId,
-                semesterId = semesterId,
-                subjectId = subjectId,
-                title = title,
-                description = description,
-                priceInr = priceInr,
-                published = published,
-                pdfBundle = pdfBundle,
-                materialType = materialType,
-                isFree = isFree,
-                examYear = examYear
-            ).onSuccess {
-                runCatching { pdfBundle.previewFile.delete() }
-                val label = if (materialType.equals("PYQ", ignoreCase = true)) "Free PYQ" else "PDF"
+        if (activePdfUploadJob?.isActive == true) return
+        activePdfUploadJob = viewModelScope.launch {
+            _actionState.update {
+                it.copy(
+                    isBusy = true,
+                    message = "Preparing PDF upload…",
+                    isError = false,
+                    uploadProgressText = "Preparing ${pdfBundle.base64Chunks.size} vault chunk(s)…",
+                    uploadProgressFraction = 0f
+                )
+            }
+            try {
+                repository.uploadOrReplaceStudyMaterialPdf(
+                    existingMaterialId = existingMaterialId,
+                    universityId = universityId,
+                    programmeId = programmeId,
+                    academicYearId = academicYearId,
+                    semesterId = semesterId,
+                    subjectId = subjectId,
+                    title = title,
+                    description = description,
+                    priceInr = priceInr,
+                    published = published,
+                    pdfBundle = pdfBundle,
+                    materialType = materialType,
+                    isFree = isFree,
+                    examYear = examYear,
+                    onProgress = { doneSteps, totalSteps, statusText ->
+                        val fraction = if (totalSteps > 0) {
+                            (doneSteps.toFloat() / totalSteps.toFloat()).coerceIn(0f, 1f)
+                        } else null
+                        _actionState.update {
+                            it.copy(
+                                isBusy = true,
+                                message = statusText,
+                                isError = false,
+                                uploadProgressText = statusText,
+                                uploadProgressFraction = fraction
+                            )
+                        }
+                    }
+                ).onSuccess {
+                    runCatching { pdfBundle.previewFile.delete() }
+                    val label = if (materialType.equals("PYQ", ignoreCase = true)) "Free PYQ" else "PDF"
+                    _actionState.update {
+                        it.copy(
+                            isBusy = false,
+                            message = if (existingMaterialId == null) "$label published successfully." else "$label replaced successfully.",
+                            isError = false,
+                            uploadProgressText = null,
+                            uploadProgressFraction = null
+                        )
+                    }
+                    onComplete()
+                }.onFailure { e ->
+                    _actionState.update {
+                        it.copy(
+                            isBusy = false,
+                            message = e.localizedMessage ?: "PDF upload failed. Please check your internet connection and retry.",
+                            isError = true,
+                            uploadProgressText = null,
+                            uploadProgressFraction = null
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
                 _actionState.update {
                     it.copy(
                         isBusy = false,
-                        message = if (existingMaterialId == null) "$label published successfully." else "$label replaced successfully.",
-                        isError = false
+                        uploadProgressText = null,
+                        uploadProgressFraction = null
                     )
                 }
-                onComplete()
-            }.onFailure { e ->
-                _actionState.update {
-                    it.copy(isBusy = false, message = e.localizedMessage ?: "PDF upload failed.", isError = true)
-                }
+                throw e
+            } finally {
+                activePdfUploadJob = null
             }
         }
     }
