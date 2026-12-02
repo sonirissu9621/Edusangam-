@@ -405,7 +405,8 @@ fun RegistrationScreen(
     var phone by remember { mutableStateOf("") }
     var selectedProgramme by remember { mutableStateOf("Bachelor of Arts (BA)") }
     var authLoading by remember { mutableStateOf(false) }
-    var authError by remember(feedbackMessage) { mutableStateOf(feedbackMessage) }
+    var localAuthError by remember { mutableStateOf<String?>(null) }
+    val activeError = localAuthError ?: feedbackMessage
 
     Scaffold(
         topBar = {
@@ -436,14 +437,14 @@ fun RegistrationScreen(
                 textAlign = TextAlign.Center
             )
 
-            if (!authError.isNullOrBlank()) {
+            if (!activeError.isNullOrBlank()) {
                 Surface(
                     color = ErrorContainerLight,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = authError!!,
+                        text = activeError,
                         style = MaterialTheme.typography.bodySmall,
                         color = ErrorCrimson,
                         modifier = Modifier.padding(12.dp)
@@ -475,7 +476,7 @@ fun RegistrationScreen(
                         Button(
                             onClick = {
                                 authLoading = true
-                                authError = null
+                                localAuthError = null
                                 AuthManager.signInWithGoogle(
                                     context = context,
                                     scope = scope,
@@ -485,11 +486,11 @@ fun RegistrationScreen(
                                     },
                                     onAuthError = { msg ->
                                         authLoading = false
-                                        authError = msg
+                                        localAuthError = msg
                                     },
                                     onAuthCancelled = { hint ->
                                         authLoading = false
-                                        if (!hint.isNullOrBlank()) authError = hint
+                                        if (!hint.isNullOrBlank()) localAuthError = hint
                                     }
                                 )
                             },
@@ -571,8 +572,25 @@ fun RegistrationScreen(
                                 )
                             }
                         }
+                        if (!activeError.isNullOrBlank()) {
+                            Surface(
+                                color = ErrorContainerLight,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = activeError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ErrorCrimson,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
                         Button(
-                            onClick = { onCompleteRegistration(fullName, phone, selectedProgramme) },
+                            onClick = {
+                                localAuthError = null
+                                onCompleteRegistration(fullName, phone, selectedProgramme)
+                            },
                             enabled = !isSubmitting && fullName.trim().isNotBlank(),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -581,7 +599,9 @@ fun RegistrationScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
                         ) {
                             if (isSubmitting) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = PureWhite, strokeWidth = 2.dp)
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = PureWhite, strokeWidth = 2.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Text("Binding Account & Device…")
                             } else {
                                 Text("Confirm & Bind This Device")
                             }

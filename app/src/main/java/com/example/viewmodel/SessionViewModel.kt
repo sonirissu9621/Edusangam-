@@ -137,31 +137,62 @@ class SessionViewModel(
     }
 
     fun completeRegistration(fullName: String, phone: String, programmePref: String) {
+        if (_uiState.value.isSubmitting) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true, feedbackMessage = null) }
-            repository.completeStudentRegistration(
-                fullName = fullName,
-                phone = phone,
-                programmePref = programmePref,
-                device = deviceIdentity,
-                isAdminAccount = isVerifiedAdmin
-            ).onSuccess { verified ->
-                activeSessionId = verified.sessionId
-                val accessLevel = if (isVerifiedAdmin) AccessLevel.SUPER_ADMIN else AccessLevel.REGISTERED_USER
+            try {
+                val result = withTimeoutOrNull(20_000L) {
+                    repository.completeStudentRegistration(
+                        fullName = fullName,
+                        phone = phone,
+                        programmePref = programmePref,
+                        device = deviceIdentity,
+                        isAdminAccount = isVerifiedAdmin
+                    )
+                }
+                if (result == null) {
+                    _uiState.update {
+                        it.copy(
+                            isSubmitting = false,
+                            feedbackMessage = "Registration timed out while contacting the server. Please check your internet connection and tap Confirm again."
+                        )
+                    }
+                    return@launch
+                }
+                result.onSuccess { verified ->
+                    activeSessionId = verified.sessionId
+                    val accessLevel = if (isVerifiedAdmin) AccessLevel.SUPER_ADMIN else AccessLevel.REGISTERED_USER
+                    _uiState.update {
+                        it.copy(
+                            isSubmitting = false,
+                            feedbackMessage = null,
+                            status = SessionStatus.Active(
+                                profile = verified.profile,
+                                accessLevel = accessLevel,
+                                sessionId = verified.sessionId
+                            )
+                        )
+                    }
+                    startContinuousSessionWatch()
+                }.onFailure { e ->
+                    _uiState.update {
+                        it.copy(
+                            isSubmitting = false,
+                            feedbackMessage = e.localizedMessage?.takeIf { msg -> msg.isNotBlank() }
+                                ?: "Registration failed. Please check your internet and try again."
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                _uiState.update { it.copy(isSubmitting = false) }
+                throw e
+            } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
                         isSubmitting = false,
-                        status = SessionStatus.Active(
-                            profile = verified.profile,
-                            accessLevel = accessLevel,
-                            sessionId = verified.sessionId
-                        )
+                        feedbackMessage = e.localizedMessage?.takeIf { msg -> msg.isNotBlank() }
+                            ?: "Registration failed. Please try again."
                     )
-                }
-                startContinuousSessionWatch()
-            }.onFailure { e ->
-                _uiState.update {
-                    it.copy(isSubmitting = false, feedbackMessage = e.localizedMessage ?: "Registration failed.")
                 }
             }
         }

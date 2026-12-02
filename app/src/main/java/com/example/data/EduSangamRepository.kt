@@ -346,26 +346,81 @@ class EduSangamRepository(
         val sessionId = "sess_${UUID.randomUUID().toString().replace("-", "").take(24)}"
         val role = if (isAdminAccount) "super_admin" else "student"
 
-        val payload = mapOf(
-            "userId" to uid,
-            "email" to email.take(200),
-            "fullName" to cleanName,
-            "phone" to phone.trim().take(30).takeIf { it.isNotBlank() },
-            "programmePref" to programmePref.trim().take(60).takeIf { it.isNotBlank() },
-            "role" to role,
-            "accountStatus" to "active",
-            "registeredDeviceId" to device.deviceIdHash,
-            "registeredDeviceName" to device.deviceDisplayName,
-            "activeSessionId" to sessionId,
-            "deviceResetCount" to 0L,
-            "createdAt" to FieldValue.serverTimestamp(),
-            "updatedAt" to FieldValue.serverTimestamp(),
-            "lastLoginAt" to FieldValue.serverTimestamp()
-        ).filterValues { it != null }
+        val cleanPhone = phone.trim().take(30)
+        val cleanProgramme = programmePref.trim().take(60)
 
         return try {
-            db.collection("users").document(uid).set(payload).await()
-            logSecurityEvent(
+            val restUploader = pdfRestUploader
+            if (restUploader != null && restUploader.isConfigured) {
+                val commitRes = restUploader.createUserProfileViaRest(
+                    uid = uid,
+                    email = email,
+                    fullName = cleanName,
+                    phone = cleanPhone,
+                    programmePref = cleanProgramme,
+                    role = role,
+                    registeredDeviceId = device.deviceIdHash,
+                    registeredDeviceName = device.deviceDisplayName,
+                    activeSessionId = sessionId
+                )
+                val outcome = commitRes.getOrElse { err ->
+                    return Result.failure(err)
+                }
+                if (outcome == PdfVaultRestUploader.UserProfileCommitResult.ALREADY_EXISTS) {
+                    // Profile already created on server (e.g. prior retry) -> verify existing device binding cleanly
+                    val existingCheck = verifyOrInspectUserDevice(device, isAdminAccount)
+                    return existingCheck.fold(
+                        onSuccess = { inspected ->
+                            when (inspected) {
+                                is DeviceRegistrationOutcome.Verified -> Result.success(inspected)
+                                is DeviceRegistrationOutcome.DeviceMismatch -> Result.failure(
+                                    IllegalStateException(
+                                        "This Google account is already bound to ${inspected.registeredDeviceName}. Contact Super Admin for a device reset."
+                                    )
+                                )
+                                is DeviceRegistrationOutcome.AccountSuspended -> Result.failure(
+                                    IllegalStateException("This account has been suspended by the administrator.")
+                                )
+                                is DeviceRegistrationOutcome.NeedsOnboarding -> Result.failure(
+                                    IllegalStateException("Unable to verify existing profile. Please tap Confirm again.")
+                                )
+                            }
+                        },
+                        onFailure = { err -> Result.failure(err) }
+                    )
+                }
+            } else {
+                val payload = mapOf(
+                    "userId" to uid,
+                    "email" to email.take(200),
+                    "fullName" to cleanName,
+                    "phone" to cleanPhone.takeIf { it.isNotBlank() },
+                    "programmePref" to cleanProgramme.takeIf { it.isNotBlank() },
+                    "role" to role,
+                    "accountStatus" to "active",
+                    "registeredDeviceId" to device.deviceIdHash,
+                    "registeredDeviceName" to device.deviceDisplayName,
+                    "activeSessionId" to sessionId,
+                    "deviceResetCount" to 0L,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                    "lastLoginAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+
+                val written = withTimeoutOrNull(12_000L) {
+                    db.collection("users").document(uid).set(payload).await()
+                    true
+                } ?: return Result.failure(
+                    IllegalStateException(
+                        "Registration timed out while contacting the server. Please check your internet connection and tap Confirm again."
+                    )
+                )
+                if (!written) {
+                    return Result.failure(IllegalStateException("Registration failed. Please retry."))
+                }
+            }
+
+            logSecurityEventAsync(
                 userId = uid,
                 userEmail = email,
                 eventType = "DEVICE_BOUND",
@@ -378,8 +433,8 @@ class EduSangamRepository(
                 userId = uid,
                 email = email,
                 fullName = cleanName,
-                phone = phone.trim().take(30),
-                programmePref = programmePref.trim().take(60),
+                phone = cleanPhone,
+                programmePref = cleanProgramme,
                 role = role,
                 accountStatus = "active",
                 registeredDeviceId = device.deviceIdHash,
@@ -413,15 +468,20 @@ class EduSangamRepository(
         val cleanName = fullName.trim().take(120)
         if (cleanName.isBlank()) return Result.failure(IllegalArgumentException("Name cannot be empty."))
         return try {
-            db.collection("users").document(uid).update(
-                mapOf(
-                    "fullName" to cleanName,
-                    "phone" to phone.trim().take(30),
-                    "programmePref" to programmePref.trim().take(60),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(Unit)
+            val updated = withTimeoutOrNull(12_000L) {
+                db.collection("users").document(uid).update(
+                    mapOf(
+                        "fullName" to cleanName,
+                        "phone" to phone.trim().take(30),
+                        "programmePref" to programmePref.trim().take(60),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                true
+            } ?: return Result.failure(
+                IllegalStateException("Profile update timed out. Please check your internet connection and retry.")
+            )
+            if (updated) Result.success(Unit) else Result.failure(IllegalStateException("Profile update failed."))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -487,8 +547,16 @@ class EduSangamRepository(
         ).filterValues { it != null }
 
         return try {
-            db.collection("device_reset_requests").document(reqId).set(payload).await()
-            logSecurityEvent(
+            val saved = withTimeoutOrNull(12_000L) {
+                db.collection("device_reset_requests").document(reqId).set(payload).await()
+                true
+            } ?: return Result.failure(
+                IllegalStateException("Request timed out due to slow network or busy server. Please retry.")
+            )
+            if (!saved) {
+                return Result.failure(IllegalStateException("Failed to submit device reset request."))
+            }
+            logSecurityEventAsync(
                 userId = currentUser.uid,
                 userEmail = email,
                 eventType = "DEVICE_RESET_REQUESTED",

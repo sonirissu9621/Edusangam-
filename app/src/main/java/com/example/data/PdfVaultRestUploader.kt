@@ -58,6 +58,14 @@ class PdfVaultRestUploader(
         .retryOnConnectionFailure(true)
         .build()
 
+    private val registrationHttpClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .writeTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val pdfMediaType = "application/pdf".toMediaType()
 
@@ -748,6 +756,138 @@ class PdfVaultRestUploader(
         }
     }
 
+    enum class UserProfileCommitResult {
+        CREATED,
+        ALREADY_EXISTS
+    }
+
+    /**
+     * Creates a new student's `users/{uid}` profile via Firestore REST API (`documents:commit`)
+     * with a strict bounded HTTP timeout so registration NEVER hangs indefinitely on Firestore SDK
+     * offline write-queue retries (e.g. during transient mobile networks or HTTP 429 quota limits).
+     */
+    suspend fun createUserProfileViaRest(
+        uid: String,
+        email: String,
+        fullName: String,
+        phone: String,
+        programmePref: String,
+        role: String,
+        registeredDeviceId: String,
+        registeredDeviceName: String,
+        activeSessionId: String
+    ): Result<UserProfileCommitResult> = withContext(Dispatchers.IO) {
+        if (!isConfigured) {
+            return@withContext Result.failure(
+                IllegalStateException("Database configuration is incomplete. Please restart the app.")
+            )
+        }
+        if (!DOC_ID_REGEX.matches(uid)) {
+            return@withContext Result.failure(IllegalArgumentException("Invalid user account identifier."))
+        }
+
+        val jsonBody = buildUserProfileCreateCommitBody(
+            documentName = fullDocumentName("users/$uid"),
+            uid = uid,
+            email = email,
+            fullName = fullName,
+            phone = phone,
+            programmePref = programmePref,
+            role = role,
+            registeredDeviceId = registeredDeviceId,
+            registeredDeviceName = registeredDeviceName,
+            activeSessionId = activeSessionId
+        )
+
+        try {
+            var currentToken = fetchFreshIdToken(forceRefresh = false)
+            var refreshedAuthOnce = false
+            var lastError: Exception? = null
+
+            for (attempt in 1..2) {
+                currentCoroutineContext().ensureActive()
+                try {
+                    val request = Request.Builder()
+                        .url(commitUrl())
+                        .header("Authorization", "Bearer $currentToken")
+                        .header("Accept", "application/json")
+                        .post(jsonBody.toRequestBody(jsonMediaType))
+                        .build()
+
+                    registrationHttpClient.newCall(request).execute().use { response ->
+                        val code = response.code
+                        if (response.isSuccessful) {
+                            return@withContext Result.success(UserProfileCommitResult.CREATED)
+                        }
+
+                        val rawBody = response.body?.string().orEmpty()
+                        val parsed = runCatching { mapAdapter.fromJson(rawBody) }.getOrNull()
+                        @Suppress("UNCHECKED_CAST")
+                        val errorObj = parsed?.get("error") as? Map<String, Any?>
+                        val status = (errorObj?.get("status") as? String).orEmpty()
+                        val message = (errorObj?.get("message") as? String).orEmpty()
+
+                        // Document already exists (e.g. previous attempt succeeded on server) -> caller can verify & proceed
+                        if (code == 409 ||
+                            status == "ALREADY_EXISTS" ||
+                            (code == 400 && (status == "FAILED_PRECONDITION" || message.contains("already exists", ignoreCase = true)))
+                        ) {
+                            return@withContext Result.success(UserProfileCommitResult.ALREADY_EXISTS)
+                        }
+
+                        if (code == 401 && !refreshedAuthOnce) {
+                            refreshedAuthOnce = true
+                            currentToken = fetchFreshIdToken(forceRefresh = true)
+                            return@use
+                        }
+
+                        if (code == 429 || status == "RESOURCE_EXHAUSTED") {
+                            return@withContext Result.failure(
+                                IllegalStateException(
+                                    "Server database daily write quota is temporarily full. Registration will work automatically once the daily limit resets — please try again shortly."
+                                )
+                            )
+                        }
+
+                        if (code == 403 || status == "PERMISSION_DENIED") {
+                            return@withContext Result.failure(
+                                IllegalStateException(
+                                    "Registration could not be authorized by server security rules. Please sign out and sign in with Google again."
+                                )
+                            )
+                        }
+
+                        if (code in 400..499 && code != 408) {
+                            return@withContext Result.failure(
+                                IllegalStateException(
+                                    "Registration rejected (${message.ifBlank { "HTTP $code" }}). Please verify your details and retry."
+                                )
+                            )
+                        }
+
+                        lastError = IOException("Server temporarily busy (HTTP $code). Please tap Confirm again.")
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: SocketTimeoutException) {
+                    lastError = IOException("Connection timed out while completing registration. Check your internet and tap Confirm again.", e)
+                } catch (e: IOException) {
+                    lastError = IOException("Network interrupted during registration. Please check your internet and retry.", e)
+                }
+
+                if (attempt < 2) {
+                    delay(1_000L)
+                }
+            }
+
+            Result.failure(lastError ?: IOException("Unable to reach EduSangam servers right now. Please retry."))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     companion object {
         private const val MAX_ATTEMPTS_PER_STEP = 3
         private const val MAX_R2_PDF_BYTES = 25L * 1024L * 1024L
@@ -903,6 +1043,52 @@ class PdfVaultRestUploader(
                     )
                 )
             }
+            return mapAdapter.toJson(mapOf("writes" to listOf(write)))
+        }
+
+        internal fun buildUserProfileCreateCommitBody(
+            documentName: String,
+            uid: String,
+            email: String,
+            fullName: String,
+            phone: String,
+            programmePref: String,
+            role: String,
+            registeredDeviceId: String,
+            registeredDeviceName: String,
+            activeSessionId: String
+        ): String {
+            val fields = linkedMapOf<String, Any>(
+                "userId" to strField(uid),
+                "email" to strField(email.take(200)),
+                "fullName" to strField(fullName.trim().take(120)),
+                "role" to strField(role),
+                "accountStatus" to strField("active"),
+                "registeredDeviceId" to strField(registeredDeviceId.take(128)),
+                "registeredDeviceName" to strField(registeredDeviceName.take(120)),
+                "activeSessionId" to strField(activeSessionId.take(128)),
+                "deviceResetCount" to intField(0L)
+            )
+            val cleanPhone = phone.trim().take(30)
+            if (cleanPhone.isNotBlank()) {
+                fields["phone"] = strField(cleanPhone)
+            }
+            val cleanProgramme = programmePref.trim().take(60)
+            if (cleanProgramme.isNotBlank()) {
+                fields["programmePref"] = strField(cleanProgramme)
+            }
+            val write = linkedMapOf<String, Any>(
+                "update" to linkedMapOf(
+                    "name" to documentName,
+                    "fields" to fields
+                ),
+                "currentDocument" to linkedMapOf("exists" to false),
+                "updateTransforms" to listOf(
+                    linkedMapOf("fieldPath" to "createdAt", "setToServerValue" to "REQUEST_TIME"),
+                    linkedMapOf("fieldPath" to "updatedAt", "setToServerValue" to "REQUEST_TIME"),
+                    linkedMapOf("fieldPath" to "lastLoginAt", "setToServerValue" to "REQUEST_TIME")
+                )
+            )
             return mapAdapter.toJson(mapOf("writes" to listOf(write)))
         }
     }

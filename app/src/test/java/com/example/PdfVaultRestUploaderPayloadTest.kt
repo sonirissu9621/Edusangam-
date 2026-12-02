@@ -170,4 +170,41 @@ class PdfVaultRestUploaderPayloadTest {
         )
         assertTrue(purchaseRequired.contains("Purchase verification is required"))
     }
+
+    @Suppress("UNCHECKED_CAST")
+    @Test
+    fun userProfileCreateCommitBody_matchesFirestoreRulesSchema() {
+        val docName = "projects/gen-lang-client-0346979795/databases/db1/documents/users/uid_aditi_123"
+        val json = PdfVaultRestUploader.buildUserProfileCreateCommitBody(
+            documentName = docName,
+            uid = "uid_aditi_123",
+            email = "advikat22@gmail.com",
+            fullName = "Aditi Thakur",
+            phone = "",
+            programmePref = "Bachelor of Arts (BA)",
+            role = "student",
+            registeredDeviceId = "dev_abcdef0123456789abcdef0123456789abcdef01",
+            registeredDeviceName = "Xiaomi 23076PC4BI (Android 14)",
+            activeSessionId = "sess_1234567890abcdef12345678"
+        )
+        val parsed = mapAdapter.fromJson(json)!!
+        val write = (parsed["writes"] as List<Map<String, Any?>>).first()
+        val update = write["update"] as Map<String, Any?>
+        assertEquals(docName, update["name"])
+        val currentDoc = write["currentDocument"] as Map<String, Any?>
+        assertEquals(false, currentDoc["exists"])
+
+        val fields = update["fields"] as Map<String, Map<String, Any?>>
+        assertEquals("uid_aditi_123", fields["userId"]?.get("stringValue"))
+        assertEquals("advikat22@gmail.com", fields["email"]?.get("stringValue"))
+        assertEquals("Aditi Thakur", fields["fullName"]?.get("stringValue"))
+        assertEquals("student", fields["role"]?.get("stringValue"))
+        assertEquals("active", fields["accountStatus"]?.get("stringValue"))
+        assertEquals("0", fields["deviceResetCount"]?.get("integerValue"))
+        assertEquals("Bachelor of Arts (BA)", fields["programmePref"]?.get("stringValue"))
+        assertTrue(!fields.containsKey("phone"))
+
+        val transforms = write["updateTransforms"] as List<Map<String, Any?>>
+        assertEquals(setOf("createdAt", "updatedAt", "lastLoginAt"), transforms.map { it["fieldPath"] }.toSet())
+    }
 }
