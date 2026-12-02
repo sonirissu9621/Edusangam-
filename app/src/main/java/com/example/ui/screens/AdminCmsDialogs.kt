@@ -656,7 +656,7 @@ fun AdminPdfUploadDialog(
                                 Text(bundle.fileName, style = MaterialTheme.typography.titleSmall, color = NavyDeep)
                             }
                             Text(
-                                "${bundle.pageCount} pages • ${formatFileSize(bundle.fileSizeBytes)} • ${bundle.base64Chunks.size} vault chunk(s)",
+                                "${bundle.pageCount} pages • ${formatFileSize(bundle.fileSizeBytes)} • Cloudflare R2 Vault",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = SuccessGreen
                             )

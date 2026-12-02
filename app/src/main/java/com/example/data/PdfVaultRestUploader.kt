@@ -8,14 +8,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 /**
@@ -42,7 +50,16 @@ class PdfVaultRestUploader(
         .retryOnConnectionFailure(true)
         .build()
 
+    private val r2HttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(90, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
+        .callTimeout(180, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val pdfMediaType = "application/pdf".toMediaType()
 
     val isConfigured: Boolean
         get() = PROJECT_ID_REGEX.matches(projectId.trim()) &&
@@ -55,6 +72,389 @@ class PdfVaultRestUploader(
 
     private fun fullDocumentName(relativePath: String): String =
         "projects/${projectId.trim()}/databases/${databaseId.trim()}/documents/$relativePath"
+
+    /**
+     * Uploads the raw PDF binary directly to Cloudflare R2 (10 GB Free) via the authenticated
+     * EduSangam Cloudflare Worker (`POST /api/pdfs/upload`), consuming ZERO Firestore write units
+     * for the PDF file itself, and then commits only the tiny (~0.8 KB) `study_materials` metadata doc.
+     */
+    suspend fun uploadStudyMaterialToR2(
+        workerBaseUrl: String,
+        materialId: String,
+        isReplacingExisting: Boolean,
+        universityId: String,
+        programmeId: String,
+        academicYearId: String,
+        semesterId: String,
+        subjectId: String,
+        title: String,
+        description: String,
+        priceInr: Long,
+        published: Boolean,
+        pdfBundle: ValidatedPdfBundle,
+        materialType: String,
+        isFree: Boolean,
+        examYear: String,
+        adminUid: String,
+        onProgress: (uploadedSteps: Int, totalSteps: Int, statusText: String) -> Unit
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (!isConfigured) {
+            return@withContext Result.failure(
+                IllegalStateException("Firestore metadata configuration is incomplete (missing project or database ID).")
+            )
+        }
+        val cleanWorkerUrl = workerBaseUrl.trim().trimEnd('/')
+        if (!cleanWorkerUrl.startsWith("https://")) {
+            return@withContext Result.failure(
+                IllegalStateException("Cloudflare R2 backend URL must use HTTPS.")
+            )
+        }
+        if (!DOC_ID_REGEX.matches(materialId)) {
+            return@withContext Result.failure(IllegalArgumentException("Invalid material identifier."))
+        }
+        val sourceFile = pdfBundle.previewFile
+        if (!sourceFile.exists() || sourceFile.length() < 8L) {
+            return@withContext Result.failure(
+                IllegalStateException("Selected PDF file is no longer available in cache. Please select the PDF again.")
+            )
+        }
+        if (sourceFile.length() > MAX_R2_PDF_BYTES) {
+            return@withContext Result.failure(
+                IllegalArgumentException("PDF exceeds the 25 MB maximum upload limit.")
+            )
+        }
+
+        var uploadedToR2 = false
+        try {
+            var idToken = fetchFreshIdToken(forceRefresh = false)
+            onProgress(2, 100, "Connecting to Cloudflare R2 vault…")
+
+            // Step 1: Stream raw PDF binary directly to Cloudflare R2 via Worker
+            val (r2StoragePath, refreshedToken) = uploadRawPdfToR2WithRetry(
+                cleanWorkerUrl = cleanWorkerUrl,
+                materialId = materialId,
+                pdfFile = sourceFile,
+                initialToken = idToken,
+                onPercent = { pct ->
+                    val scaled = (5 + (pct * 85) / 100).coerceIn(5, 90)
+                    onProgress(scaled, 100, "Uploading PDF to Cloudflare R2… $pct%")
+                }
+            )
+            idToken = refreshedToken
+            uploadedToR2 = true
+
+            // Step 2: Commit ONLY the tiny ~0.8 KB study_materials metadata doc (1 Firestore write unit!)
+            currentCoroutineContext().ensureActive()
+            onProgress(93, 100, "Publishing study material metadata…")
+
+            val normalizedType = if (materialType.equals("PYQ", ignoreCase = true)) "PYQ" else "NOTES"
+            val effectiveFree = isFree || priceInr <= 0L
+            val effectivePrice = if (effectiveFree) 0L else priceInr.coerceIn(1L, 100000L)
+            val cleanExamYear = examYear.trim().take(40)
+            val generatedProductId = "PROD_${materialId.uppercase().take(24)}"
+
+            val metadataPayload = buildStudyMaterialCommitBody(
+                documentName = fullDocumentName("study_materials/$materialId"),
+                isReplacingExisting = isReplacingExisting,
+                universityId = universityId,
+                programmeId = programmeId,
+                academicYearId = academicYearId,
+                semesterId = semesterId,
+                subjectId = subjectId,
+                productId = generatedProductId,
+                category = normalizedType,
+                storagePath = r2StoragePath,
+                title = title.trim().take(200),
+                description = description.trim().take(1000),
+                priceInr = effectivePrice,
+                materialType = normalizedType,
+                isFree = effectiveFree,
+                examYear = cleanExamYear,
+                pageCount = pdfBundle.pageCount.toLong().coerceAtLeast(1L),
+                fileSizeBytes = pdfBundle.fileSizeBytes.coerceAtLeast(1L),
+                chunkCount = 1L,
+                sha256Checksum = pdfBundle.sha256Checksum,
+                published = published,
+                uploadedBy = adminUid
+            )
+
+            idToken = executeCommitWithRetry(
+                jsonBody = metadataPayload,
+                initialToken = idToken,
+                stepLabel = "material metadata"
+            )
+
+            // Step 3: If replacing a legacy Firestore-chunked PDF with R2, best-effort prune old chunks
+            if (isReplacingExisting) {
+                runCatching {
+                    pruneSurplusChunksBestEffort(
+                        materialId = materialId,
+                        keepCount = 0,
+                        idToken = idToken
+                    )
+                }
+            }
+
+            onProgress(100, 100, "Upload complete!")
+            Result.success(materialId)
+        } catch (e: CancellationException) {
+            if (!isReplacingExisting && uploadedToR2) {
+                runCatching { deletePdfFromR2BestEffort(cleanWorkerUrl, materialId) }
+            }
+            throw e
+        } catch (e: Exception) {
+            if (!isReplacingExisting && uploadedToR2) {
+                runCatching { deletePdfFromR2BestEffort(cleanWorkerUrl, materialId) }
+            }
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Downloads an authorized PDF binary directly from Cloudflare R2 via the Worker's zero-trust
+     * entitlement endpoint (`GET /api/pdfs/download?materialId=...`) into an app-private cache file.
+     */
+    suspend fun downloadAuthorizedPdfFromR2(
+        workerBaseUrl: String,
+        materialId: String,
+        outputFile: File
+    ): Result<File> = withContext(Dispatchers.IO) {
+        val cleanWorkerUrl = workerBaseUrl.trim().trimEnd('/')
+        if (!cleanWorkerUrl.startsWith("https://")) {
+            return@withContext Result.failure(
+                IllegalStateException("Cloudflare R2 backend URL is not configured.")
+            )
+        }
+        if (!DOC_ID_REGEX.matches(materialId)) {
+            return@withContext Result.failure(IllegalArgumentException("Invalid material identifier."))
+        }
+
+        val encodedId = URLEncoder.encode(materialId, "UTF-8")
+        val downloadUrl = "$cleanWorkerUrl/api/pdfs/download?materialId=$encodedId"
+
+        try {
+            var currentToken = fetchFreshIdToken(forceRefresh = false)
+            var refreshedAuthOnce = false
+            var lastError: Exception? = null
+
+            for (attempt in 1..MAX_ATTEMPTS_PER_STEP) {
+                currentCoroutineContext().ensureActive()
+                try {
+                    val request = Request.Builder()
+                        .url(downloadUrl)
+                        .header("Authorization", "Bearer $currentToken")
+                        .header("Accept", "application/pdf, application/json")
+                        .get()
+                        .build()
+
+                    r2HttpClient.newCall(request).execute().use { response ->
+                        val code = response.code
+                        if (response.isSuccessful) {
+                            val body = response.body
+                                ?: throw IOException("Empty PDF response from secure vault.")
+                            val header = ByteArray(4)
+                            var headerFilled = 0
+                            var totalBytes = 0L
+
+                            body.byteStream().use { input ->
+                                FileOutputStream(outputFile).use { output ->
+                                    val buf = ByteArray(16 * 1024)
+                                    while (true) {
+                                        currentCoroutineContext().ensureActive()
+                                        val read = input.read(buf)
+                                        if (read <= 0) break
+                                        if (headerFilled < 4) {
+                                            val toCopy = minOf(4 - headerFilled, read)
+                                            System.arraycopy(buf, 0, header, headerFilled, toCopy)
+                                            headerFilled += toCopy
+                                        }
+                                        totalBytes += read
+                                        if (totalBytes > MAX_R2_PDF_BYTES + 1024 * 1024) {
+                                            throw IOException("Downloaded PDF exceeded allowed size limit.")
+                                        }
+                                        output.write(buf, 0, read)
+                                    }
+                                }
+                            }
+
+                            if (totalBytes < 8L ||
+                                headerFilled < 4 ||
+                                header[0] != '%'.code.toByte() ||
+                                header[1] != 'P'.code.toByte() ||
+                                header[2] != 'D'.code.toByte() ||
+                                header[3] != 'F'.code.toByte()
+                            ) {
+                                runCatching { outputFile.delete() }
+                                throw IOException("Corrupted or invalid PDF received from secure vault.")
+                            }
+
+                            return@withContext Result.success(outputFile)
+                        }
+
+                        val rawError = response.body?.string().orEmpty()
+                        if (code == 401 && !refreshedAuthOnce) {
+                            refreshedAuthOnce = true
+                            currentToken = fetchFreshIdToken(forceRefresh = true)
+                            return@use
+                        }
+
+                        val parsed = parseWorkerErrorMessage(code, rawError)
+                        if (code in 400..499 && code != 408 && code != 429) {
+                            throw IllegalStateException(parsed)
+                        }
+                        if (code == 503 && rawError.contains("R2_NOT_CONFIGURED", ignoreCase = true)) {
+                            throw IllegalStateException(parsed)
+                        }
+                        lastError = IOException(parsed)
+                    }
+                } catch (e: CancellationException) {
+                    runCatching { outputFile.delete() }
+                    throw e
+                } catch (e: IllegalStateException) {
+                    runCatching { outputFile.delete() }
+                    return@withContext Result.failure(e)
+                } catch (e: SocketTimeoutException) {
+                    runCatching { outputFile.delete() }
+                    lastError = IOException("Network timed out while opening PDF. Please check your internet and retry.", e)
+                } catch (e: IOException) {
+                    runCatching { outputFile.delete() }
+                    lastError = e
+                }
+
+                if (attempt < MAX_ATTEMPTS_PER_STEP) {
+                    delay(attempt * 1_200L)
+                }
+            }
+
+            Result.failure(lastError ?: IOException("Unable to load PDF from secure vault. Please retry."))
+        } catch (e: CancellationException) {
+            runCatching { outputFile.delete() }
+            throw e
+        } catch (e: Exception) {
+            runCatching { outputFile.delete() }
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Best-effort admin deletion of a PDF object from Cloudflare R2 (`DELETE /api/pdfs/delete`).
+     */
+    suspend fun deletePdfFromR2BestEffort(workerBaseUrl: String, materialId: String) = withContext(Dispatchers.IO) {
+        val cleanWorkerUrl = workerBaseUrl.trim().trimEnd('/')
+        if (!cleanWorkerUrl.startsWith("https://") || !DOC_ID_REGEX.matches(materialId)) return@withContext
+        runCatching {
+            val token = auth.currentUser?.getIdToken(false)?.await()?.token?.trim().orEmpty()
+            if (token.length < 20) return@runCatching
+            val encodedId = URLEncoder.encode(materialId, "UTF-8")
+            val request = Request.Builder()
+                .url("$cleanWorkerUrl/api/pdfs/delete?materialId=$encodedId")
+                .header("Authorization", "Bearer $token")
+                .delete()
+                .build()
+            r2HttpClient.newCall(request).execute().close()
+        }
+    }
+
+    private suspend fun uploadRawPdfToR2WithRetry(
+        cleanWorkerUrl: String,
+        materialId: String,
+        pdfFile: File,
+        initialToken: String,
+        onPercent: (Int) -> Unit
+    ): Pair<String, String> {
+        val encodedId = URLEncoder.encode(materialId, "UTF-8")
+        val uploadUrl = "$cleanWorkerUrl/api/pdfs/upload?materialId=$encodedId"
+        var currentToken = initialToken
+        var refreshedAuthOnce = false
+        var lastError: Exception? = null
+        val ctx = currentCoroutineContext()
+
+        for (attempt in 1..MAX_ATTEMPTS_PER_STEP) {
+            ctx.ensureActive()
+            try {
+                val fileLength = pdfFile.length()
+                val streamingBody = object : RequestBody() {
+                    override fun contentType(): MediaType = pdfMediaType
+                    override fun contentLength(): Long = fileLength
+                    override fun writeTo(sink: BufferedSink) {
+                        var uploaded = 0L
+                        var lastReportedPct = -1
+                        FileInputStream(pdfFile).use { input ->
+                            val buf = ByteArray(16 * 1024)
+                            while (true) {
+                                if (!ctx.isActive) {
+                                    throw IOException("Upload cancelled by admin.")
+                                }
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                sink.write(buf, 0, read)
+                                uploaded += read
+                                val pct = if (fileLength > 0L) ((uploaded * 100L) / fileLength).toInt().coerceIn(0, 100) else 100
+                                if (pct != lastReportedPct && (pct == 100 || pct - lastReportedPct >= 3)) {
+                                    lastReportedPct = pct
+                                    onPercent(pct)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val request = Request.Builder()
+                    .url(uploadUrl)
+                    .header("Authorization", "Bearer $currentToken")
+                    .header("Accept", "application/json")
+                    .post(streamingBody)
+                    .build()
+
+                r2HttpClient.newCall(request).execute().use { response ->
+                    val code = response.code
+                    val bodyText = response.body?.string().orEmpty()
+                    if (response.isSuccessful) {
+                        val parsed = runCatching { mapAdapter.fromJson(bodyText) }.getOrNull()
+                        val returnedPath = (parsed?.get("storagePath") as? String)?.trim().orEmpty()
+                        val resolvedPath = if (isR2StoragePath(returnedPath)) {
+                            returnedPath
+                        } else {
+                            "r2://edusangam-pdfs/pdfs/$materialId.pdf"
+                        }
+                        return resolvedPath to currentToken
+                    }
+
+                    if (code == 401 && !refreshedAuthOnce) {
+                        refreshedAuthOnce = true
+                        currentToken = fetchFreshIdToken(forceRefresh = true)
+                        return@use
+                    }
+
+                    val parsedError = parseWorkerErrorMessage(code, bodyText)
+                    if (code in 400..499 && code != 408 && code != 429) {
+                        throw IllegalStateException("Cloudflare R2 upload rejected: $parsedError")
+                    }
+                    if (code == 503 && bodyText.contains("R2_NOT_CONFIGURED", ignoreCase = true)) {
+                        throw IllegalStateException(parsedError)
+                    }
+                    lastError = IOException("Cloudflare R2 upload failed ($parsedError)")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalStateException) {
+                throw e
+            } catch (e: SocketTimeoutException) {
+                lastError = IOException("Network timed out while uploading PDF to Cloudflare R2. Please retry.", e)
+            } catch (e: IOException) {
+                if (!ctx.isActive) throw CancellationException("PDF upload cancelled.")
+                lastError = IOException("Network interrupted while uploading PDF to Cloudflare R2: ${e.message.orEmpty()}", e)
+            } catch (e: Exception) {
+                lastError = e
+            }
+
+            if (attempt < MAX_ATTEMPTS_PER_STEP) {
+                delay(attempt * 1_500L)
+            }
+        }
+
+        throw lastError ?: IOException("Failed to upload PDF to Cloudflare R2 after $MAX_ATTEMPTS_PER_STEP attempts.")
+    }
 
     suspend fun uploadStudyMaterialWithChunks(
         materialId: String,
@@ -350,6 +750,7 @@ class PdfVaultRestUploader(
 
     companion object {
         private const val MAX_ATTEMPTS_PER_STEP = 3
+        private const val MAX_R2_PDF_BYTES = 25L * 1024L * 1024L
         private val PROJECT_ID_REGEX = Regex("^[a-z0-9][a-z0-9-]{3,62}$")
         private val DATABASE_ID_REGEX = Regex("^(\\(default\\)|[a-zA-Z0-9_-]{4,128})$")
         private val DOC_ID_REGEX = Regex("^[a-zA-Z0-9_\\-:.]{1,160}$")
@@ -358,6 +759,31 @@ class PdfVaultRestUploader(
         private val mapAdapter = moshi.adapter<Map<String, Any?>>(
             Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
         )
+
+        fun isR2StoragePath(storagePath: String?): Boolean =
+            storagePath?.trim()?.startsWith("r2://", ignoreCase = true) == true
+
+        internal fun parseWorkerErrorMessage(httpCode: Int, rawBody: String): String {
+            val parsed = runCatching { mapAdapter.fromJson(rawBody) }.getOrNull()
+            val code = (parsed?.get("code") as? String).orEmpty()
+            val message = (parsed?.get("error") as? String).orEmpty()
+            return when {
+                code == "R2_NOT_CONFIGURED" ->
+                    "Cloudflare R2 bucket 'edusangam-pdfs' is not connected yet. Create the R2 bucket in Cloudflare Dashboard and redeploy your Worker."
+                code == "PURCHASE_REQUIRED" ->
+                    "Access denied. Purchase verification is required to view this protected study material."
+                code == "ADMIN_REQUIRED" ->
+                    "Super Admin authorization required to upload or delete PDFs."
+                code == "PDF_NOT_FOUND" || httpCode == 404 ->
+                    "PDF file not found in Cloudflare R2 vault."
+                code == "PAYLOAD_TOO_LARGE" || httpCode == 413 ->
+                    "PDF exceeds the 25 MB upload limit."
+                message.isNotBlank() ->
+                    "$message (HTTP $httpCode)"
+                else ->
+                    "Vault server returned HTTP $httpCode"
+            }
+        }
 
         private fun strField(value: String): Map<String, String> = mapOf("stringValue" to value)
         private fun intField(value: Long): Map<String, String> = mapOf("integerValue" to value.toString())

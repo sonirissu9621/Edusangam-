@@ -15,6 +15,10 @@ ALLOWED_ORIGINS = "https://sonirissu9621.github.io"
 # Maximum past age in seconds accepted for x-webhook-timestamp (allows delayed Cashfree retries while blocking old replays).
 WEBHOOK_MAX_SKEW_SECONDS = "3600"
 
+[[r2_buckets]]
+binding = "PDF_BUCKET"
+bucket_name = "edusangam-pdfs"
+
 # Dedicated Sandbox environment (recommended for isolated pre-production testing)
 [env.sandbox]
 name = "edusangam-payment-sandbox"
@@ -37,6 +41,10 @@ FIREBASE_PROJECT_ID = "gen-lang-client-0346979795"
 FIREBASE_DATABASE_ID = "ai-studio-android-edusanga-5cc4b3a1-abb3-463a-b66b-24f276e4d982"
 ALLOWED_ORIGINS = "https://sonirissu9621.github.io"
 WEBHOOK_MAX_SKEW_SECONDS = "3600"
+
+[[env.production.r2_buckets]]
+binding = "PDF_BUCKET"
+bucket_name = "edusangam-pdfs"
 
 # REQUIRED SECRETS — NEVER commit values here. Set per environment via:
 #   Default / Sandbox on edusangam-payment:

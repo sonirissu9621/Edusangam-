@@ -117,4 +117,57 @@ class PdfVaultRestUploaderPayloadTest {
         val currentDoc = replaceWrite["currentDocument"] as Map<String, Any?>
         assertEquals(true, currentDoc["exists"])
     }
+
+    @Suppress("UNCHECKED_CAST")
+    @Test
+    fun r2StoragePathAndWorkerErrors_areValidatedAccurately() {
+        assertTrue(PdfVaultRestUploader.isR2StoragePath("r2://edusangam-pdfs/pdfs/mat_123.pdf"))
+        assertTrue(PdfVaultRestUploader.isR2StoragePath("R2://edusangam-pdfs/pdfs/mat_123.pdf"))
+        assertTrue(!PdfVaultRestUploader.isR2StoragePath("protected_pdfs/mat_123/document.pdf"))
+        assertTrue(!PdfVaultRestUploader.isR2StoragePath(""))
+        assertTrue(!PdfVaultRestUploader.isR2StoragePath(null))
+
+        val docName = "projects/gen-lang-client-0346979795/databases/db1/documents/study_materials/mat_r2_01"
+        val r2Json = PdfVaultRestUploader.buildStudyMaterialCommitBody(
+            documentName = docName,
+            isReplacingExisting = false,
+            universityId = "uoa",
+            programmeId = "ba",
+            academicYearId = "ba_y1",
+            semesterId = "ba_y1_s1",
+            subjectId = "sub_hist",
+            productId = "PROD_MAT_R2_01",
+            category = "NOTES",
+            storagePath = "r2://edusangam-pdfs/pdfs/mat_r2_01.pdf",
+            title = "Ancient History Unit 1",
+            description = "Stored in Cloudflare R2",
+            priceInr = 29L,
+            materialType = "NOTES",
+            isFree = false,
+            examYear = "",
+            pageCount = 42L,
+            fileSizeBytes = 12_500_000L,
+            chunkCount = 1L,
+            sha256Checksum = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+            published = true,
+            uploadedBy = "admin_uid_1"
+        )
+        val parsed = mapAdapter.fromJson(r2Json)!!
+        val write = (parsed["writes"] as List<Map<String, Any?>>).first()
+        val fields = (write["update"] as Map<String, Any?>)["fields"] as Map<String, Map<String, Any?>>
+        assertEquals("r2://edusangam-pdfs/pdfs/mat_r2_01.pdf", fields["storagePath"]?.get("stringValue"))
+        assertEquals("1", fields["chunkCount"]?.get("integerValue"))
+
+        val r2NotConfigured = PdfVaultRestUploader.parseWorkerErrorMessage(
+            503,
+            """{"error":"PDF storage bucket not bound","code":"R2_NOT_CONFIGURED"}"""
+        )
+        assertTrue(r2NotConfigured.contains("edusangam-pdfs"))
+
+        val purchaseRequired = PdfVaultRestUploader.parseWorkerErrorMessage(
+            403,
+            """{"error":"Purchase required","code":"PURCHASE_REQUIRED"}"""
+        )
+        assertTrue(purchaseRequired.contains("Purchase verification is required"))
+    }
 }

@@ -1413,4 +1413,224 @@ test("11. Admin FCM push broadcast rejects non-admins (403) and delivers status-
   assert.equal(fs.docs.get("notifications/notif_test_1").pushSentCount, 2);
 });
 
+function createInMemoryR2Bucket() {
+  const store = new Map();
+  return {
+    store,
+    async put(key, value, options = {}) {
+      const buf = value instanceof ArrayBuffer ? new Uint8Array(value) : new Uint8Array(value);
+      store.set(key, {
+        bytes: buf,
+        size: buf.byteLength,
+        httpMetadata: options.httpMetadata || {},
+        customMetadata: options.customMetadata || {},
+      });
+    },
+    async get(key) {
+      const entry = store.get(key);
+      if (!entry) return null;
+      return {
+        body: entry.bytes,
+        size: entry.size,
+        httpMetadata: entry.httpMetadata,
+        customMetadata: entry.customMetadata,
+      };
+    },
+    async delete(key) {
+      store.delete(key);
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 12. Cloudflare R2 PDF Vault Upload, Zero-Trust Download & Delete
+// ---------------------------------------------------------------------------
+
+test("12. R2 PDF vault enforces admin upload/delete, validates %PDF header, and gates student downloads by purchase or free PYQ", async () => {
+  const { publicKey, privateKey } = await createRsaTestKeys();
+  const nowSec = 1760000000;
+  const nowMs = nowSec * 1000;
+  const r2Bucket = createInMemoryR2Bucket();
+  const envWithR2 = { ...BASE_SANDBOX_ENV, PDF_BUCKET: r2Bucket };
+
+  const fs = createInMemoryFirestore({
+    "users/admin_uid": {
+      fullName: "Rishabh Admin",
+      email: "rishabhsoni962@gmail.com",
+      role: "super_admin",
+      accountStatus: "active",
+    },
+    "users/student_paid": {
+      fullName: "Paid Student",
+      email: "paid@example.com",
+      role: "student",
+      accountStatus: "active",
+    },
+    "users/student_unpaid": {
+      fullName: "Unpaid Student",
+      email: "unpaid@example.com",
+      role: "student",
+      accountStatus: "active",
+    },
+    "study_materials/mat_paid_r2": {
+      title: "Medieval History Notes",
+      priceInr: 49,
+      isFree: false,
+      published: true,
+      storagePath: "r2://edusangam-pdfs/pdfs/mat_paid_r2.pdf",
+    },
+    "study_materials/mat_free_pyq_r2": {
+      title: "Ancient History 2024 PYQ",
+      priceInr: 0,
+      isFree: true,
+      published: true,
+      storagePath: "r2://edusangam-pdfs/pdfs/mat_free_pyq_r2.pdf",
+    },
+    "users/student_paid/purchases/mat_paid_r2": {
+      userId: "student_paid",
+      materialId: "mat_paid_r2",
+      paymentStatus: "SUCCESS",
+    },
+  });
+
+  const makeToken = (uid, email) =>
+    signTestJwt(
+      privateKey,
+      { alg: "RS256", typ: "JWT", kid: "k1" },
+      {
+        aud: BASE_SANDBOX_ENV.FIREBASE_PROJECT_ID,
+        iss: `https://securetoken.google.com/${BASE_SANDBOX_ENV.FIREBASE_PROJECT_ID}`,
+        sub: uid,
+        email,
+        email_verified: true,
+        iat: nowSec - 30,
+        auth_time: nowSec - 30,
+        exp: nowSec + 3600,
+      }
+    );
+
+  const adminToken = await makeToken("admin_uid", "rishabhsoni962@gmail.com");
+  const paidStudentToken = await makeToken("student_paid", "paid@example.com");
+  const unpaidStudentToken = await makeToken("student_unpaid", "unpaid@example.com");
+
+  const worker = createWorkerHandler({
+    nowMsImpl: () => nowMs,
+    verifyIdTokenImpl: (tok, proj) =>
+      verifyFirebaseIdToken(tok, proj, nowSec, { getPublicKey: async () => publicKey }),
+    createFirestoreClientImpl: () => fs,
+  });
+
+  const validPdfBytes = new TextEncoder().encode("%PDF-1.7\n%EduSangamTestPDF\n%%EOF");
+  const fakeBytes = new TextEncoder().encode("NOT_A_PDF_FILE_CONTENT");
+
+  // 1) Health endpoint reports r2PdfStorage = true when bucket bound
+  const healthResp = await worker.fetch(
+    new Request("https://edusangam-payment.rishabhsoni962.workers.dev/health"),
+    envWithR2
+  );
+  assert.equal(healthResp.status, 200);
+  assert.equal((await healthResp.json()).r2PdfStorage, true);
+
+  // 2) Student cannot upload PDF (403 ADMIN_REQUIRED)
+  const studentUploadResp = await worker.fetch(
+    new Request("https://edusangam-payment.rishabhsoni962.workers.dev/api/pdfs/upload?materialId=mat_paid_r2", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${paidStudentToken}`, "Content-Type": "application/pdf" },
+      body: validPdfBytes,
+    }),
+    envWithR2
+  );
+  assert.equal(studentUploadResp.status, 403);
+
+  // 3) Admin upload rejects non-PDF payloads (400 INVALID_PDF)
+  const badPdfResp = await worker.fetch(
+    new Request("https://edusangam-payment.rishabhsoni962.workers.dev/api/pdfs/upload?materialId=mat_paid_r2", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/pdf" },
+      body: fakeBytes,
+    }),
+    envWithR2
+  );
+  assert.equal(badPdfResp.status, 400);
+
+  // 4) Super Admin uploads paid & free PDFs cleanly to R2
+  const adminUploadPaid = await worker.fetch(
+    new Request("https://edusangam-payment.rishabhsoni962.workers.dev/api/pdfs/upload?materialId=mat_paid_r2", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/pdf" },
+      body: validPdfBytes,
+    }),
+    envWithR2
+  );
+  assert.equal(adminUploadPaid.status, 200);
+  const uploadJson = await adminUploadPaid.json();
+  assert.equal(uploadJson.ok, true);
+  assert.equal(uploadJson.storagePath, "r2://edusangam-pdfs/pdfs/mat_paid_r2.pdf");
+  assert.equal(r2Bucket.store.has("pdfs/mat_paid_r2.pdf"), true);
+
+  const adminUploadFree = await worker.fetch(
+    new Request("https://edusangam-payment.rishabhsoni962.workers.dev/api/pdfs/upload?materialId=mat_free_pyq_r2", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/pdf" },
+      body: validPdfBytes,
+    }),
+    envWithR2
+  );
+  assert.equal(adminUploadFree.status, 200);
+
+  // 5) Unpaid student is BLOCKED from downloading paid PDF (403 PURCHASE_REQUIRED)
+  const unpaidPaidDl = await worker.fetch(
+    new Request("https://edusangam-payment.rishabhsoni962.workers.dev/api/pdfs/download?materialId=mat_paid_r2", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${unpaidStudentToken}` },
+    }),
+    envWithR2
+  );
+  assert.equal(unpaidPaidDl.status, 403);
+  assert.equal((await unpaidPaidDl.json()).error, "PURCHASE_REQUIRED");
+
+  // 6) Unpaid student CAN download published FREE PYQ (200 application/pdf)
+  const unpaidFreeDl = await worker.fetch(
+    new Request("https://edusangam-payment.rishabhsoni962.workers.dev/api/pdfs/download?materialId=mat_free_pyq_r2", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${unpaidStudentToken}` },
+    }),
+    envWithR2
+  );
+  assert.equal(unpaidFreeDl.status, 200);
+  assert.equal(unpaidFreeDl.headers.get("Content-Type"), "application/pdf");
+  assert.equal(new TextDecoder().decode(await unpaidFreeDl.arrayBuffer()).startsWith("%PDF-1.7"), true);
+
+  // 7) Paid student with SUCCESS purchase CAN download paid PDF (200 application/pdf)
+  const paidDl = await worker.fetch(
+    new Request("https://edusangam-payment.rishabhsoni962.workers.dev/api/pdfs/download?materialId=mat_paid_r2", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${paidStudentToken}` },
+    }),
+    envWithR2
+  );
+  assert.equal(paidDl.status, 200);
+
+  // 8) Student cannot delete PDF (403); Admin deletes PDF cleanly (200)
+  const studentDel = await worker.fetch(
+    new Request("https://edusangam-payment.rishabhsoni962.workers.dev/api/pdfs/delete?materialId=mat_paid_r2", {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${paidStudentToken}` },
+    }),
+    envWithR2
+  );
+  assert.equal(studentDel.status, 403);
+
+  const adminDel = await worker.fetch(
+    new Request("https://edusangam-payment.rishabhsoni962.workers.dev/api/pdfs/delete?materialId=mat_paid_r2", {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }),
+    envWithR2
+  );
+  assert.equal(adminDel.status, 200);
+  assert.equal(r2Bucket.store.has("pdfs/mat_paid_r2.pdf"), false);
+});
+
+
 

@@ -251,9 +251,9 @@ class AdminViewModel(
             _actionState.update {
                 it.copy(
                     isBusy = true,
-                    message = "Preparing PDF upload…",
+                    message = "Uploading PDF to Cloudflare R2…",
                     isError = false,
-                    uploadProgressText = "Preparing ${pdfBundle.base64Chunks.size} vault chunk(s)…",
+                    uploadProgressText = "Connecting to Cloudflare R2 vault…",
                     uploadProgressFraction = 0f
                 )
             }

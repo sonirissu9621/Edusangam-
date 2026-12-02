@@ -375,31 +375,26 @@ class CatalogViewModel(
 
 
     /**
-     * Loads an authorized PDF from the backend private vault into an ephemeral app-private cache file.
-     * Backend Firestore rules strictly reject unauthorized chunk reads!
+     * Loads an authorized PDF from Cloudflare R2 (new PDFs) or legacy Firestore vault (existing PDFs)
+     * into an ephemeral app-private cache file. Both backends strictly enforce purchase/free entitlement!
      */
     fun openProtectedPdf(context: Context, material: StudyMaterial) {
         viewModelScope.launch {
-            _readerState.value = PdfReaderState.Loading("Verifying purchase entitlement with backend vault…")
-            val chunksResult = repository.fetchAuthorizedPdfChunks(material.id, material.chunkCount)
-            chunksResult.onFailure { err ->
+            _readerState.value = PdfReaderState.Loading("Verifying entitlement with secure backend vault…")
+            repository.fetchAuthorizedPdfFile(
+                context = context,
+                material = material,
+                onStatus = { statusText ->
+                    _readerState.value = PdfReaderState.Loading(statusText)
+                }
+            ).onSuccess { file ->
+                _readerState.value = PdfReaderState.Ready(file, material)
+            }.onFailure { err ->
                 _readerState.value = PdfReaderState.DeniedOrError(
                     err.localizedMessage
                         ?: "Access denied. Purchase verification is required to view this protected study material."
                 )
-                return@launch
             }
-            _readerState.value = PdfReaderState.Loading("Decrypting and preparing secure in-app reader…")
-            val chunks = chunksResult.getOrThrow()
-            PdfVaultManager.reassembleToPrivateCache(context, material.id, chunks)
-                .onSuccess { file ->
-                    _readerState.value = PdfReaderState.Ready(file, material)
-                }
-                .onFailure { err ->
-                    _readerState.value = PdfReaderState.DeniedOrError(
-                        err.localizedMessage ?: "Failed to prepare protected PDF for rendering."
-                    )
-                }
         }
     }
 

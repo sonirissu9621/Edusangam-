@@ -45,6 +45,8 @@ const ALLOWED_DESTINATION_TYPES = new Set(["NONE", "PDF", "COURSE", "PAGE", "ANN
 const MAX_JSON_BODY_BYTES = 16 * 1024; // 16 KB
 const MAX_PUSH_BODY_BYTES = 64 * 1024; // 64 KB (supports up to 500 target UIDs)
 const MAX_WEBHOOK_BODY_BYTES = 256 * 1024; // 256 KB
+const MAX_PDF_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB raw PDF safety bound
+const R2_STORAGE_URI_PREFIX = "r2://edusangam-pdfs/";
 const RATE_WINDOW_MS = 60_000;
 
 function randomHex(byteCount) {
@@ -70,7 +72,7 @@ function buildCorsHeaders(request, env) {
   if (allowed.includes(origin)) {
     headers["Access-Control-Allow-Origin"] = origin;
     headers["Vary"] = "Origin";
-    headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS";
+    headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS";
     headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type";
     headers["Access-Control-Max-Age"] = "86400";
   }
@@ -1590,6 +1592,252 @@ export function createWorkerHandler({
     });
   }
 
+  async function isAuthorizedAdminCaller(verifiedToken, userData, firestore) {
+    const callerEmail = String(verifiedToken.email || userData?.email || "").trim().toLowerCase();
+    const callerRole = String(userData?.role || "").trim().toLowerCase();
+    if (callerEmail === BOOTSTRAPPED_SUPER_ADMIN_EMAIL && verifiedToken.emailVerified === true) {
+      return true;
+    }
+    if (callerRole === "super_admin" || callerRole === "admin") {
+      return true;
+    }
+    try {
+      const adminDoc = await firestore.getDocument(`admins/${verifiedToken.uid}`);
+      return Boolean(adminDoc?.exists);
+    } catch {
+      return false;
+    }
+  }
+
+  async function computeSha256Hex(arrayBuffer) {
+    const digest = await crypto.subtle.digest("SHA-256", arrayBuffer);
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  function resolveValidatedR2PdfKey(rawMaterialId) {
+    const cleanId = String(rawMaterialId || "").trim();
+    if (!ID_PATTERN.test(cleanId)) {
+      return null;
+    }
+    return {
+      materialId: cleanId,
+      objectKey: `pdfs/${cleanId}.pdf`,
+      storagePath: `${R2_STORAGE_URI_PREFIX}pdfs/${cleanId}.pdf`,
+    };
+  }
+
+  /**
+   * POST /api/pdfs/upload?materialId=<id>
+   * Super Admin-only raw PDF upload directly into Cloudflare R2 (`env.PDF_BUCKET`).
+   * Consumes ZERO Firestore write units for PDF binary storage.
+   */
+  async function handleAdminPdfUpload(request, env) {
+    const firestore = getFirestore(env);
+    const { verifiedToken, userData } = await resolveAuthenticatedActiveUser(request, env, firestore);
+    const isAdmin = await isAuthorizedAdminCaller(verifiedToken, userData, firestore);
+    if (!isAdmin) {
+      return jsonResponse(request, env, 403, {
+        error: "ADMIN_REQUIRED",
+        message: "Only authorized EduSangam administrators can upload PDF files.",
+      });
+    }
+
+    if (!env?.PDF_BUCKET || typeof env.PDF_BUCKET.put !== "function") {
+      return jsonResponse(request, env, 503, {
+        error: "R2_NOT_CONFIGURED",
+        message:
+          "Cloudflare R2 bucket 'edusangam-pdfs' (binding PDF_BUCKET) is not connected on the Worker yet.",
+      });
+    }
+
+    const url = new URL(request.url);
+    const resolved = resolveValidatedR2PdfKey(url.searchParams.get("materialId"));
+    if (!resolved) {
+      return jsonResponse(request, env, 400, {
+        error: "INVALID_MATERIAL_ID",
+        message: "A valid materialId query parameter is required.",
+      });
+    }
+
+    const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+    checkRateLimit(`pdf_upload:${verifiedToken.uid}:${clientIp}`, 30, nowMsImpl());
+
+    const declaredLength = Number(request.headers.get("Content-Length") || 0);
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_PDF_UPLOAD_BYTES) {
+      return jsonResponse(request, env, 413, {
+        error: "PDF_TOO_LARGE",
+        message: "PDF exceeds the 25 MB maximum upload limit.",
+      });
+    }
+
+    const rawBuffer = await request.arrayBuffer();
+    const bytes = new Uint8Array(rawBuffer);
+    if (bytes.byteLength < 8) {
+      return jsonResponse(request, env, 400, {
+        error: "INVALID_PDF",
+        message: "Uploaded file is empty or too small to be a valid PDF.",
+      });
+    }
+    if (bytes.byteLength > MAX_PDF_UPLOAD_BYTES) {
+      return jsonResponse(request, env, 413, {
+        error: "PDF_TOO_LARGE",
+        message: "PDF exceeds the 25 MB maximum upload limit.",
+      });
+    }
+    // Verify genuine %PDF magic header bytes
+    if (bytes[0] !== 0x25 || bytes[1] !== 0x50 || bytes[2] !== 0x44 || bytes[3] !== 0x46) {
+      return jsonResponse(request, env, 400, {
+        error: "INVALID_PDF",
+        message: "Uploaded file is not a valid PDF document (missing %PDF header).",
+      });
+    }
+
+    const sha256 = await computeSha256Hex(rawBuffer);
+    await env.PDF_BUCKET.put(resolved.objectKey, rawBuffer, {
+      httpMetadata: {
+        contentType: "application/pdf",
+      },
+      customMetadata: {
+        materialId: resolved.materialId,
+        uploadedBy: verifiedToken.uid,
+        sha256,
+      },
+    });
+
+    return jsonResponse(request, env, 200, {
+      ok: true,
+      materialId: resolved.materialId,
+      storagePath: resolved.storagePath,
+      sizeBytes: bytes.byteLength,
+      sha256,
+    });
+  }
+
+  /**
+   * GET /api/pdfs/download?materialId=<id>
+   * Zero-trust entitlement-gated PDF streaming from Cloudflare R2 (`env.PDF_BUCKET`).
+   * Grants access ONLY to:
+   *  - Authorized Super Admin, OR
+   *  - Published FREE material (isFree === true && priceInr === 0), OR
+   *  - Active student holding a verified SUCCESS purchase document for this materialId.
+   */
+  async function handleAuthorizedPdfDownload(request, env) {
+    const firestore = getFirestore(env);
+    const { verifiedToken, userData } = await resolveAuthenticatedActiveUser(request, env, firestore);
+
+    if (!env?.PDF_BUCKET || typeof env.PDF_BUCKET.get !== "function") {
+      return jsonResponse(request, env, 503, {
+        error: "R2_NOT_CONFIGURED",
+        message: "Cloudflare R2 PDF vault is not configured on the backend.",
+      });
+    }
+
+    const url = new URL(request.url);
+    const resolved = resolveValidatedR2PdfKey(url.searchParams.get("materialId"));
+    if (!resolved) {
+      return jsonResponse(request, env, 400, {
+        error: "INVALID_MATERIAL_ID",
+        message: "A valid materialId query parameter is required.",
+      });
+    }
+
+    const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+    checkRateLimit(`pdf_download:${verifiedToken.uid}:${clientIp}`, 40, nowMsImpl());
+
+    const materialDoc = await firestore.getDocument(`study_materials/${resolved.materialId}`);
+    if (!materialDoc?.exists || !materialDoc.data) {
+      return jsonResponse(request, env, 404, {
+        error: "MATERIAL_NOT_FOUND",
+        message: "Requested study material could not be found.",
+      });
+    }
+
+    const isAdmin = await isAuthorizedAdminCaller(verifiedToken, userData, firestore);
+    if (!isAdmin) {
+      const mat = materialDoc.data;
+      if (mat.published !== true) {
+        return jsonResponse(request, env, 403, {
+          error: "ACCESS_DENIED",
+          message: "This study material is not published.",
+        });
+      }
+      const isFreeMaterial = mat.isFree === true && Number(mat.priceInr) === 0;
+      if (!isFreeMaterial) {
+        const purchaseDoc = await firestore.getDocument(
+          `users/${verifiedToken.uid}/purchases/${resolved.materialId}`
+        );
+        const isUnlocked =
+          Boolean(purchaseDoc?.exists) &&
+          String(purchaseDoc?.data?.paymentStatus || "").toUpperCase() === "SUCCESS";
+        if (!isUnlocked) {
+          return jsonResponse(request, env, 403, {
+            error: "PURCHASE_REQUIRED",
+            message: "Access denied. Verified purchase is required to open this protected PDF.",
+          });
+        }
+      }
+    }
+
+    const r2Object = await env.PDF_BUCKET.get(resolved.objectKey);
+    if (!r2Object) {
+      return jsonResponse(request, env, 404, {
+        error: "PDF_FILE_NOT_FOUND",
+        message: "Protected PDF binary could not be found in Cloudflare R2 vault.",
+      });
+    }
+
+    const headers = new Headers({
+      "Content-Type": "application/pdf",
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "X-EduSangam-Material-Id": resolved.materialId,
+    });
+    if (Number.isFinite(Number(r2Object.size)) && Number(r2Object.size) > 0) {
+      headers.set("Content-Length", String(r2Object.size));
+    }
+    return new Response(r2Object.body, { status: 200, headers });
+  }
+
+  /**
+   * DELETE /api/pdfs/delete?materialId=<id>
+   * Super Admin-only cleanup of a PDF binary stored in Cloudflare R2.
+   */
+  async function handleAdminPdfDelete(request, env) {
+    const firestore = getFirestore(env);
+    const { verifiedToken, userData } = await resolveAuthenticatedActiveUser(request, env, firestore);
+    const isAdmin = await isAuthorizedAdminCaller(verifiedToken, userData, firestore);
+    if (!isAdmin) {
+      return jsonResponse(request, env, 403, {
+        error: "ADMIN_REQUIRED",
+        message: "Only authorized EduSangam administrators can delete PDF files.",
+      });
+    }
+
+    if (!env?.PDF_BUCKET || typeof env.PDF_BUCKET.delete !== "function") {
+      return jsonResponse(request, env, 503, {
+        error: "R2_NOT_CONFIGURED",
+        message: "Cloudflare R2 PDF vault is not configured on the backend.",
+      });
+    }
+
+    const url = new URL(request.url);
+    const resolved = resolveValidatedR2PdfKey(url.searchParams.get("materialId"));
+    if (!resolved) {
+      return jsonResponse(request, env, 400, {
+        error: "INVALID_MATERIAL_ID",
+        message: "A valid materialId query parameter is required.",
+      });
+    }
+
+    await env.PDF_BUCKET.delete(resolved.objectKey);
+    return jsonResponse(request, env, 200, {
+      ok: true,
+      materialId: resolved.materialId,
+      deleted: true,
+    });
+  }
+
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
@@ -1611,6 +1859,7 @@ export function createWorkerHandler({
             environment: configStatus.environment,
             hostedWebCheckout: true,
             fcmBroadcastPush: true,
+            r2PdfStorage: Boolean(env?.PDF_BUCKET),
             configValid: configStatus.valid,
             cashfreeConfigured: configStatus.cashfreeConfigured,
             firebaseConfigured: configStatus.firebaseConfigured,
@@ -1643,6 +1892,18 @@ export function createWorkerHandler({
           (path === "/api/notifications/broadcast" || path === "/sendBroadcastNotification")
         ) {
           return await handleAdminBroadcastPush(request, env);
+        }
+
+        if (request.method === "POST" && path === "/api/pdfs/upload") {
+          return await handleAdminPdfUpload(request, env);
+        }
+
+        if (request.method === "GET" && path === "/api/pdfs/download") {
+          return await handleAuthorizedPdfDownload(request, env);
+        }
+
+        if (request.method === "DELETE" && path === "/api/pdfs/delete") {
+          return await handleAdminPdfDelete(request, env);
         }
 
         return jsonResponse(request, env, 404, {
