@@ -38,15 +38,18 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.UUID
 
-sealed interface DeviceRegistrationOutcome {
-    data class Verified(val profile: UserProfile, val sessionId: String) : DeviceRegistrationOutcome
-    data class NeedsOnboarding(val email: String, val suggestedName: String) : DeviceRegistrationOutcome
-    data class DeviceMismatch(
-        val registeredDeviceName: String,
-        val registeredDeviceId: String,
-        val profile: UserProfile
-    ) : DeviceRegistrationOutcome
-    data class AccountSuspended(val profile: UserProfile) : DeviceRegistrationOutcome
+sealed interface SessionVerificationOutcome {
+    data class Verified(
+        val profile: UserProfile,
+        val sessionId: String,
+        val migratedFromLegacy: Boolean = false
+    ) : SessionVerificationOutcome
+    data class NeedsOnboarding(val email: String, val suggestedName: String) : SessionVerificationOutcome
+    data class AccountSuspended(val profile: UserProfile) : SessionVerificationOutcome
+    data class SessionSuperseded(
+        val reason: String,
+        val otherDeviceName: String
+    ) : SessionVerificationOutcome
 }
 
 class EduSangamRepository(
@@ -203,12 +206,14 @@ class EduSangamRepository(
     }
 
     // -------------------------------------------------------------------------
-    // USER PROFILE & STRICT SINGLE-DEVICE ENFORCEMENT
+    // USER PROFILE & BACKWARD-COMPATIBLE SINGLE ACTIVE SESSION ENFORCEMENT
     // -------------------------------------------------------------------------
-    suspend fun verifyOrInspectUserDevice(
+    suspend fun verifyOrEstablishSession(
         device: DeviceIdentity,
-        isAdminAccount: Boolean
-    ): Result<DeviceRegistrationOutcome> {
+        isAdminAccount: Boolean,
+        localSessionId: String?,
+        isInteractiveFreshSignIn: Boolean
+    ): Result<SessionVerificationOutcome> {
         val currentUser = auth.currentUser
             ?: return Result.failure(IllegalStateException("Not authenticated"))
         val uid = currentUser.uid
@@ -231,7 +236,7 @@ class EduSangamRepository(
 
             if (!snap.exists()) {
                 return Result.success(
-                    DeviceRegistrationOutcome.NeedsOnboarding(
+                    SessionVerificationOutcome.NeedsOnboarding(
                         email = email,
                         suggestedName = currentUser.displayName.orEmpty().ifBlank { email.substringBefore("@") }
                     )
@@ -240,86 +245,149 @@ class EduSangamRepository(
             val profile = snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 ?: return Result.failure(IllegalStateException("Unable to read user profile."))
 
-            if (profile.accountStatus == "suspended" && !isAdminAccount) {
-                return Result.success(DeviceRegistrationOutcome.AccountSuspended(profile))
-            }
+            val decision = SessionDecisionPolicy.evaluateColdStartSession(
+                profile = profile,
+                localSessionId = localSessionId,
+                currentDeviceId = device.deviceIdHash,
+                isAdminAccount = isAdminAccount,
+                isInteractiveFreshSignIn = isInteractiveFreshSignIn
+            )
 
-            val newSessionId = "sess_${UUID.randomUUID().toString().replace("-", "").take(24)}"
+            when (decision) {
+                is SessionDecisionPolicy.ColdStartDecision.Suspended -> {
+                    Result.success(SessionVerificationOutcome.AccountSuspended(decision.profile))
+                }
 
-            // Case A: Super Admin authorized a device reset (registeredDeviceId == "") -> bind this device once
-            if (profile.registeredDeviceId.isBlank()) {
-                val bindTask = docRef.update(
-                    mapOf(
-                        "registeredDeviceId" to device.deviceIdHash,
-                        "registeredDeviceName" to device.deviceDisplayName,
-                        "activeSessionId" to newSessionId,
+                is SessionDecisionPolicy.ColdStartDecision.ForceSignOut -> {
+                    Result.success(
+                        SessionVerificationOutcome.SessionSuperseded(
+                            reason = decision.reason,
+                            otherDeviceName = decision.otherDeviceName
+                        )
+                    )
+                }
+
+                is SessionDecisionPolicy.ColdStartDecision.SuperAdminResume -> {
+                    // Super Admins are exempt from multi-device eviction.
+                    // Never overwrite activeSessionId if another admin device is already active.
+                    val sessionId = profile.activeSessionId.ifBlank {
+                        "sess_${UUID.randomUUID().toString().replace("-", "").take(24)}"
+                    }
+                    val adminPatch = linkedMapOf<String, Any>(
                         "lastLoginAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                )
-                withTimeoutOrNull(6_000L) { bindTask.await() }
-                logSecurityEventAsync(
-                    userId = uid,
-                    userEmail = email,
-                    eventType = "DEVICE_BOUND",
-                    deviceId = device.deviceIdHash,
-                    deviceName = device.deviceDisplayName,
-                    details = "Device bound after admin reset authorization"
-                )
-                return Result.success(
-                    DeviceRegistrationOutcome.Verified(
-                        profile = profile.copy(
-                            registeredDeviceId = device.deviceIdHash,
-                            registeredDeviceName = device.deviceDisplayName,
-                            activeSessionId = newSessionId
-                        ),
-                        sessionId = newSessionId
+                    if (profile.activeSessionId.isBlank()) {
+                        adminPatch["activeSessionId"] = sessionId
+                        adminPatch["activeDeviceId"] = device.deviceIdHash
+                        adminPatch["activeDeviceName"] = device.deviceDisplayName
+                        adminPatch["sessionStartedAt"] = FieldValue.serverTimestamp()
+                    }
+                    if (decision.needsLazyModeStamp) {
+                        adminPatch["sessionMode"] = EduSangamConstants.SESSION_MODE_SINGLE_ACTIVE
+                    }
+                    val updateTask = docRef.update(adminPatch)
+                    withTimeoutOrNull(4_000L) { updateTask.await() }
+                    logSecurityEventAsync(
+                        userId = uid,
+                        userEmail = email,
+                        eventType = if (decision.needsLazyModeStamp) "SESSION_MIGRATED" else "LOGIN_VERIFIED",
+                        deviceId = device.deviceIdHash,
+                        deviceName = device.deviceDisplayName,
+                        details = "Super Admin multi-device session verified"
                     )
-                )
-            }
-
-            // Case B: Different device trying to log in -> STRICTLY DENY!
-            if (profile.registeredDeviceId != device.deviceIdHash) {
-                logSecurityEventAsync(
-                    userId = uid,
-                    userEmail = email,
-                    eventType = "DEVICE_MISMATCH_DENIED",
-                    deviceId = device.deviceIdHash,
-                    deviceName = device.deviceDisplayName,
-                    details = "Blocked login from unregistered device; account bound to ${profile.registeredDeviceName}"
-                )
-                return Result.success(
-                    DeviceRegistrationOutcome.DeviceMismatch(
-                        registeredDeviceName = profile.registeredDeviceName.ifBlank { "Registered Android Device" },
-                        registeredDeviceId = profile.registeredDeviceId,
-                        profile = profile
+                    Result.success(
+                        SessionVerificationOutcome.Verified(
+                            profile = profile.copy(
+                                activeSessionId = sessionId,
+                                sessionMode = EduSangamConstants.SESSION_MODE_SINGLE_ACTIVE
+                            ),
+                            sessionId = sessionId,
+                            migratedFromLegacy = decision.needsLazyModeStamp
+                        )
                     )
-                )
-            }
+                }
 
-            // Case C: Matching registered device -> queue session update (bounded wait so slow/offline networks never hang startup)
-            val sessionUpdateTask = docRef.update(
-                mapOf(
-                    "activeSessionId" to newSessionId,
-                    "lastLoginAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            withTimeoutOrNull(4_000L) { sessionUpdateTask.await() }
-            logSecurityEventAsync(
-                userId = uid,
-                userEmail = email,
-                eventType = "LOGIN_VERIFIED",
-                deviceId = device.deviceIdHash,
-                deviceName = device.deviceDisplayName,
-                details = "Single-device session verified"
-            )
-            Result.success(
-                DeviceRegistrationOutcome.Verified(
-                    profile = profile.copy(activeSessionId = newSessionId),
-                    sessionId = newSessionId
-                )
-            )
+                is SessionDecisionPolicy.ColdStartDecision.ResumeExistingSession -> {
+                    // Current device already holds the active session -> lightweight login timestamp refresh only
+                    val touchTask = docRef.update(
+                        mapOf(
+                            "lastLoginAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    withTimeoutOrNull(4_000L) { touchTask.await() }
+                    logSecurityEventAsync(
+                        userId = uid,
+                        userEmail = email,
+                        eventType = "LOGIN_VERIFIED",
+                        deviceId = device.deviceIdHash,
+                        deviceName = device.deviceDisplayName,
+                        details = "Single active session resumed on authorized device"
+                    )
+                    Result.success(
+                        SessionVerificationOutcome.Verified(
+                            profile = profile,
+                            sessionId = decision.sessionId,
+                            migratedFromLegacy = false
+                        )
+                    )
+                }
+
+                is SessionDecisionPolicy.ColdStartDecision.EstablishNewSession -> {
+                    // Partial update ONLY: preserves ALL existing user fields, legacy device fields,
+                    // purchases subcollection, transactions, support chats, and roles untouched!
+                    val newSessionId = "sess_${UUID.randomUUID().toString().replace("-", "").take(24)}"
+                    val sessionUpdateTask = docRef.update(
+                        mapOf(
+                            "activeSessionId" to newSessionId,
+                            "activeDeviceId" to device.deviceIdHash,
+                            "activeDeviceName" to device.deviceDisplayName,
+                            "sessionStartedAt" to FieldValue.serverTimestamp(),
+                            "sessionMode" to EduSangamConstants.SESSION_MODE_SINGLE_ACTIVE,
+                            "lastLoginAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    withTimeoutOrNull(6_000L) { sessionUpdateTask.await() }
+
+                    val eventType = when {
+                        decision.isLazyMigration -> "SESSION_MIGRATED"
+                        !decision.tookOverFromDeviceName.isNullOrBlank() -> "SESSION_TAKEN_OVER"
+                        else -> "SESSION_STARTED"
+                    }
+                    val details = when {
+                        decision.isLazyMigration && !decision.tookOverFromDeviceName.isNullOrBlank() ->
+                            "Migrated legacy user to Single Active Session and took over from ${decision.tookOverFromDeviceName}"
+                        decision.isLazyMigration ->
+                            "Lazily migrated legacy user to Single Active Session without modifying existing data"
+                        !decision.tookOverFromDeviceName.isNullOrBlank() ->
+                            "New device session replaced previous active session on ${decision.tookOverFromDeviceName}"
+                        else ->
+                            "Single Active Session established"
+                    }
+                    logSecurityEventAsync(
+                        userId = uid,
+                        userEmail = email,
+                        eventType = eventType,
+                        deviceId = device.deviceIdHash,
+                        deviceName = device.deviceDisplayName,
+                        details = details.take(490)
+                    )
+                    Result.success(
+                        SessionVerificationOutcome.Verified(
+                            profile = profile.copy(
+                                activeSessionId = newSessionId,
+                                activeDeviceId = device.deviceIdHash,
+                                activeDeviceName = device.deviceDisplayName,
+                                sessionMode = EduSangamConstants.SESSION_MODE_SINGLE_ACTIVE
+                            ),
+                            sessionId = newSessionId,
+                            migratedFromLegacy = decision.isLazyMigration
+                        )
+                    )
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -334,7 +402,7 @@ class EduSangamRepository(
         programmePref: String,
         device: DeviceIdentity,
         isAdminAccount: Boolean
-    ): Result<DeviceRegistrationOutcome.Verified> {
+    ): Result<SessionVerificationOutcome.Verified> {
         val currentUser = auth.currentUser
             ?: return Result.failure(IllegalStateException("Not authenticated"))
         val uid = currentUser.uid
@@ -367,21 +435,24 @@ class EduSangamRepository(
                     return Result.failure(err)
                 }
                 if (outcome == PdfVaultRestUploader.UserProfileCommitResult.ALREADY_EXISTS) {
-                    // Profile already created on server (e.g. prior retry) -> verify existing device binding cleanly
-                    val existingCheck = verifyOrInspectUserDevice(device, isAdminAccount)
+                    // Profile already exists on server (e.g. prior retry) -> establish active session safely
+                    val existingCheck = verifyOrEstablishSession(
+                        device = device,
+                        isAdminAccount = isAdminAccount,
+                        localSessionId = null,
+                        isInteractiveFreshSignIn = true
+                    )
                     return existingCheck.fold(
                         onSuccess = { inspected ->
                             when (inspected) {
-                                is DeviceRegistrationOutcome.Verified -> Result.success(inspected)
-                                is DeviceRegistrationOutcome.DeviceMismatch -> Result.failure(
-                                    IllegalStateException(
-                                        "This Google account is already bound to ${inspected.registeredDeviceName}. Contact Super Admin for a device reset."
-                                    )
-                                )
-                                is DeviceRegistrationOutcome.AccountSuspended -> Result.failure(
+                                is SessionVerificationOutcome.Verified -> Result.success(inspected)
+                                is SessionVerificationOutcome.AccountSuspended -> Result.failure(
                                     IllegalStateException("This account has been suspended by the administrator.")
                                 )
-                                is DeviceRegistrationOutcome.NeedsOnboarding -> Result.failure(
+                                is SessionVerificationOutcome.SessionSuperseded -> Result.failure(
+                                    IllegalStateException(inspected.reason)
+                                )
+                                is SessionVerificationOutcome.NeedsOnboarding -> Result.failure(
                                     IllegalStateException("Unable to verify existing profile. Please tap Confirm again.")
                                 )
                             }
@@ -401,6 +472,10 @@ class EduSangamRepository(
                     "registeredDeviceId" to device.deviceIdHash,
                     "registeredDeviceName" to device.deviceDisplayName,
                     "activeSessionId" to sessionId,
+                    "activeDeviceId" to device.deviceIdHash,
+                    "activeDeviceName" to device.deviceDisplayName,
+                    "sessionStartedAt" to FieldValue.serverTimestamp(),
+                    "sessionMode" to EduSangamConstants.SESSION_MODE_SINGLE_ACTIVE,
                     "deviceResetCount" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
@@ -423,10 +498,10 @@ class EduSangamRepository(
             logSecurityEventAsync(
                 userId = uid,
                 userEmail = email,
-                eventType = "DEVICE_BOUND",
+                eventType = "SESSION_STARTED",
                 deviceId = device.deviceIdHash,
                 deviceName = device.deviceDisplayName,
-                details = "Initial account registration and single-device binding completed"
+                details = "Initial account registration and Single Active Session initialized"
             )
             val createdProfile = UserProfile(
                 id = uid,
@@ -440,15 +515,77 @@ class EduSangamRepository(
                 registeredDeviceId = device.deviceIdHash,
                 registeredDeviceName = device.deviceDisplayName,
                 activeSessionId = sessionId,
+                activeDeviceId = device.deviceIdHash,
+                activeDeviceName = device.deviceDisplayName,
+                sessionMode = EduSangamConstants.SESSION_MODE_SINGLE_ACTIVE,
                 deviceResetCount = 0L
             )
-            Result.success(DeviceRegistrationOutcome.Verified(createdProfile, sessionId))
+            Result.success(SessionVerificationOutcome.Verified(createdProfile, sessionId))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, "users/$uid")
             Result.failure(e)
         }
+    }
+
+    /**
+     * Super Admin Force Logout: clears the user's active session token and stamps `sessionRevokedAt`
+     * so both the real-time Android session listener and Cloudflare Worker immediately terminate
+     * active access without deleting or altering any profile data, purchases, or payment records.
+     */
+    suspend fun forceLogoutUserSession(
+        targetUid: String,
+        targetEmail: String
+    ): Result<Unit> {
+        val cleanUid = sanitizeId(targetUid)
+        return try {
+            val adminUid = requireUserId()
+            db.collection("users").document(cleanUid).update(
+                mapOf(
+                    "activeSessionId" to "",
+                    "activeDeviceId" to "",
+                    "activeDeviceName" to "",
+                    "sessionRevokedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            logSecurityEvent(
+                userId = cleanUid,
+                userEmail = targetEmail.ifBlank { "$cleanUid@edusangam.user" },
+                eventType = "SESSION_FORCE_LOGGED_OUT",
+                deviceId = "admin_console",
+                deviceName = "Super Admin Console",
+                details = "Super Admin $adminUid forced immediate session sign-out"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/$cleanUid")
+            Result.failure(e)
+        }
+    }
+
+    fun logSessionRevokedByOtherDeviceBestEffort(
+        userId: String,
+        userEmail: String,
+        device: DeviceIdentity,
+        otherDeviceName: String
+    ) {
+        val details = if (otherDeviceName.isNotBlank()) {
+            "Automatically signed out after login on $otherDeviceName"
+        } else {
+            "Automatically signed out after login on another device"
+        }
+        logSecurityEventAsync(
+            userId = userId,
+            userEmail = userEmail,
+            eventType = "SESSION_REVOKED_BY_OTHER_DEVICE",
+            deviceId = device.deviceIdHash,
+            deviceName = device.deviceDisplayName,
+            details = details.take(490)
+        )
     }
 
     fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {

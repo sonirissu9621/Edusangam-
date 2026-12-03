@@ -387,6 +387,15 @@ class AdminViewModel(
         )
     }
 
+    fun forceLogoutUser(user: UserProfile) = runAdminTask(
+        "Active session terminated for ${user.email}. Their profile and purchased PDFs remain intact."
+    ) {
+        repository.forceLogoutUserSession(
+            targetUid = user.id.ifBlank { user.userId },
+            targetEmail = user.email
+        )
+    }
+
     fun authorizeDeviceReset(user: UserProfile, requestId: String? = null) = runAdminTask(
         "Device reset authorized for ${user.email}. User may bind a new device on next login."
     ) {

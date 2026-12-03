@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Registered EDUSANGAM user profile with single-device binding and session control.",
+      "description": "Registered EDUSANGAM user profile with backward-compatible Single Active Session control (retains legacy device fields).",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -15,6 +15,11 @@
         "registeredDeviceId": { "type": "string" },
         "registeredDeviceName": { "type": "string" },
         "activeSessionId": { "type": "string" },
+        "activeDeviceId": { "type": "string" },
+        "activeDeviceName": { "type": "string" },
+        "sessionStartedAt": { "type": "string", "format": "date-time" },
+        "sessionMode": { "type": "string", "enum": ["single_active_session"] },
+        "sessionRevokedAt": { "type": "string", "format": "date-time" },
         "deviceResetCount": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" },

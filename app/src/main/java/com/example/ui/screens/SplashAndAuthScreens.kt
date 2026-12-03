@@ -239,7 +239,7 @@ fun LoginScreen(
                         color = NavyDeep
                     )
                     Text(
-                        text = "Access your University of Allahabad BA & B.Sc. paid study library with single-device security.",
+                        text = "Access your University of Allahabad BA & B.Sc. paid study library with Single Active Session security.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -320,7 +320,7 @@ fun LoginScreen(
                         ) {
                             Icon(Icons.Default.PhonelinkLock, contentDescription = null, tint = RoyalBluePrimary)
                             Text(
-                                text = "One-account, one-device policy: Your account binds securely to this Android device upon login.",
+                                text = "Single Active Session policy: One active device at a time. Signing in on a new phone automatically signs out your previous device while keeping all purchased PDFs intact.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = NavyDeep
                             )
@@ -429,7 +429,7 @@ fun RegistrationScreen(
             EduSangamLogoImage(size = 76.dp)
             Text(
                 text = if (isAlreadySignedInWithGoogle) {
-                    "Bind Your Academic Profile & Device"
+                    "Set Up Your Academic Profile"
                 } else {
                     "Create Your Individual Student Account"
                 },
@@ -563,10 +563,10 @@ fun RegistrationScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Device to be Registered", style = MaterialTheme.typography.labelMedium, color = RoyalBlueDeep)
+                                Text("Active Session Device", style = MaterialTheme.typography.labelMedium, color = RoyalBlueDeep)
                                 Text(deviceDisplayName, style = MaterialTheme.typography.bodySmall, color = NavyDeep)
                                 Text(
-                                    "Only this device will be permitted to access your account unless reset by the Super Admin.",
+                                    "One active session is permitted at a time. You can switch devices anytime by signing in with Google — your previous device will sign out automatically.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = SlateTextSecondary
                                 )
@@ -601,9 +601,9 @@ fun RegistrationScreen(
                             if (isSubmitting) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), color = PureWhite, strokeWidth = 2.dp)
                                 Spacer(Modifier.width(10.dp))
-                                Text("Binding Account & Device…")
+                                Text("Creating Account & Session…")
                             } else {
-                                Text("Confirm & Bind This Device")
+                                Text("Confirm & Start Learning")
                             }
                         }
                     }
@@ -682,7 +682,7 @@ fun ForgotPasswordScreen(onBack: () -> Unit) {
                     Icon(Icons.Default.PhonelinkLock, contentDescription = null, tint = NavyPrimary, modifier = Modifier.size(30.dp))
                     Text("Changed or Lost Your Phone?", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = "Because EDUSANGAM enforces a strict one-account, one-device restriction, signing in on a new device will display a Device Lock screen where you can submit an official Device Reset Request directly to the Super Admin.",
+                        text = "EDUSANGAM uses Single Active Session security. Simply sign in on your new phone using your original Google account — your old device will automatically sign out immediately, and all your purchased PDFs will remain intact.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -753,7 +753,7 @@ fun SuperAdminLoginScreen(
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "PDF uploads, academic CMS, pricing, payment verification, and device reset approvals are strictly verified on the backend for authorized Super Admin accounts only.",
+                    text = "PDF uploads, academic CMS, pricing, payment verification, and session security controls (Force Logout & audit logs) are strictly verified on the backend for authorized Super Admin accounts only.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center

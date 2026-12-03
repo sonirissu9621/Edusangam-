@@ -1067,6 +1067,9 @@ class PdfVaultRestUploader(
                 "registeredDeviceId" to strField(registeredDeviceId.take(128)),
                 "registeredDeviceName" to strField(registeredDeviceName.take(120)),
                 "activeSessionId" to strField(activeSessionId.take(128)),
+                "activeDeviceId" to strField(registeredDeviceId.take(128)),
+                "activeDeviceName" to strField(registeredDeviceName.take(120)),
+                "sessionMode" to strField("single_active_session"),
                 "deviceResetCount" to intField(0L)
             )
             val cleanPhone = phone.trim().take(30)
@@ -1084,6 +1087,7 @@ class PdfVaultRestUploader(
                 ),
                 "currentDocument" to linkedMapOf("exists" to false),
                 "updateTransforms" to listOf(
+                    linkedMapOf("fieldPath" to "sessionStartedAt", "setToServerValue" to "REQUEST_TIME"),
                     linkedMapOf("fieldPath" to "createdAt", "setToServerValue" to "REQUEST_TIME"),
                     linkedMapOf("fieldPath" to "updatedAt", "setToServerValue" to "REQUEST_TIME"),
                     linkedMapOf("fieldPath" to "lastLoginAt", "setToServerValue" to "REQUEST_TIME")

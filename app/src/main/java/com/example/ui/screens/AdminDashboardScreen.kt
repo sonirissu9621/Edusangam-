@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoFixHigh
@@ -27,9 +28,9 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.PhonelinkErase
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -114,7 +115,7 @@ import com.example.viewmodel.AdminViewModel
 
 /**
  * Screen 24: Super Admin Dashboard — Full Owner-Only Mobile CMS, Private PDF Vault Uploader,
- * Payment Verification & Gateway Config, Single-Device Reset Authority & Security Logs.
+ * Payment Verification & Gateway Config, Active Session Force Logout & Security Audit Logs.
  */
 @Composable
 fun SuperAdminDashboardScreen(
@@ -149,7 +150,7 @@ fun SuperAdminDashboardScreen(
                 EmptyAcademicState(
                     icon = Icons.Default.AdminPanelSettings,
                     title = "Super Admin Authorization Required",
-                    description = "Only verified owner accounts can access CMS, PDF upload, pricing, payment verification, and device reset controls."
+                    description = "Only verified owner accounts can access CMS, PDF upload, pricing, payment verification, and session security controls."
                 )
             }
         }
@@ -401,7 +402,7 @@ fun SuperAdminDashboardScreen(
                     pyqCount = materials.count { it.isPyq || it.isFreeAccess },
                     usersCount = users.size,
                     pendingPaymentsCount = transactions.count { it.status == "PENDING" || it.status == "VERIFICATION_SUBMITTED" },
-                    pendingResetsCount = resetRequests.count { it.status == "PENDING" },
+                    activeSessionsCount = users.count { it.hasActiveSession },
                     isBusy = actionState.isBusy,
                     onInitializeUoA = { adminViewModel.initializeOfficialStructure() },
                     onQuickUploadPdf = { replacingPdf = null; uploadInitialIsPyq = false; showUploadPdfDialog = true },
@@ -488,14 +489,7 @@ fun SuperAdminDashboardScreen(
                     resetRequests = resetRequests,
                     securityLogs = securityLogs,
                     admins = admins,
-                    onApproveReset = { req ->
-                        val matchedUser = users.firstOrNull { it.id == req.userId || it.userId == req.userId }
-                        if (matchedUser != null) {
-                            adminViewModel.authorizeDeviceReset(matchedUser, req.id)
-                        }
-                    },
-                    onRejectReset = { adminViewModel.rejectDeviceReset(it.id) },
-                    onResetUserDevice = { adminViewModel.authorizeDeviceReset(it, null) },
+                    onForceLogoutUser = { adminViewModel.forceLogoutUser(it) },
                     onToggleSuspend = { adminViewModel.toggleUserSuspension(it) },
                     onGrantAdmin = { u -> adminViewModel.grantAdminRole(u.id.ifBlank { u.userId }, u.email, u.fullName) },
                     onRevokeAdmin = { a -> adminViewModel.revokeAdminRole(a.id, a.email) }
@@ -514,7 +508,7 @@ private fun AdminOverviewTab(
     pyqCount: Int,
     usersCount: Int,
     pendingPaymentsCount: Int,
-    pendingResetsCount: Int,
+    activeSessionsCount: Int,
     isBusy: Boolean,
     onInitializeUoA: () -> Unit,
     onQuickUploadPdf: () -> Unit,
@@ -576,7 +570,7 @@ private fun AdminOverviewTab(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 AdminMetricCard("Students", "$usersCount", Modifier.weight(1f))
                 AdminMetricCard("Pending Pay", "$pendingPaymentsCount", Modifier.weight(1f))
-                AdminMetricCard("Reset Req", "$pendingResetsCount", Modifier.weight(1f))
+                AdminMetricCard("Active Sess.", "$activeSessionsCount", Modifier.weight(1f))
             }
         }
 
@@ -1494,55 +1488,51 @@ private fun AdminUsersSecurityTab(
     resetRequests: List<DeviceResetRequest>,
     securityLogs: List<SecurityLog>,
     admins: List<AdminRecord>,
-    onApproveReset: (DeviceResetRequest) -> Unit,
-    onRejectReset: (DeviceResetRequest) -> Unit,
-    onResetUserDevice: (UserProfile) -> Unit,
+    onForceLogoutUser: (UserProfile) -> Unit,
     onToggleSuspend: (UserProfile) -> Unit,
     onGrantAdmin: (UserProfile) -> Unit,
     onRevokeAdmin: (AdminRecord) -> Unit
 ) {
-    val pendingResets = remember(resetRequests) { resetRequests.filter { it.status == "PENDING" } }
     val adminUids = remember(admins) { admins.map { it.id }.toSet() }
+    var confirmingForceLogoutUser by remember { mutableStateOf<UserProfile?>(null) }
+
+    confirmingForceLogoutUser?.let { target ->
+        AlertDialog(
+            onDismissRequest = { confirmingForceLogoutUser = null },
+            title = { Text("Force Logout Active Session?") },
+            text = {
+                Text(
+                    "Immediately sign out ${target.fullName.ifBlank { target.email }} (${target.effectiveActiveDeviceName.ifBlank { "current device" }})? Their profile, payment history, and purchased PDFs will remain completely intact, and they can sign back in with Google anytime."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onForceLogoutUser(target)
+                        confirmingForceLogoutUser = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ErrorCrimson, contentColor = PureWhite),
+                    modifier = Modifier.testTag("confirm_force_logout_button")
+                ) { Text("Force Logout") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmingForceLogoutUser = null }) { Text("Cancel") }
+            }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Pending Device Reset Requests
-        item(key = "header_resets") { SectionHeader("Device Reset Requests (${pendingResets.size} Pending)") }
-        if (pendingResets.isEmpty()) {
-            item(key = "empty_resets") {
-                Text("No pending device reset requests.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        } else {
-            itemsIndexed(pendingResets, key = { idx, req -> "reset_${idx}_${req.id}" }) { _, req ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = WarningContainer.copy(alpha = 0.5f)),
-                    border = BorderStroke(1.dp, WarningAmber)
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(req.userEmail, style = MaterialTheme.typography.titleSmall)
-                        Text("New Device: ${req.requestedDeviceName}", style = MaterialTheme.typography.bodySmall)
-                        Text("Reason: ${req.reason}", style = MaterialTheme.typography.bodySmall)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { onApproveReset(req) },
-                                modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
-                            ) { Text("Authorize Reset") }
-                            OutlinedButton(onClick = { onRejectReset(req) }, modifier = Modifier.weight(1f)) {
-                                Text("Reject", color = ErrorCrimson)
-                            }
-                        }
-                    }
-                }
-            }
+        // Registered Users & Active Session Management
+        item(key = "header_users") {
+            SectionHeader(
+                title = "Registered Users & Sessions (${users.size})",
+                subtitle = "Single Active Session enforced for students • Super Admins exempt"
+            )
         }
-
-        // Registered Users Management
-        item(key = "header_users") { SectionHeader("Registered Users (${users.size})") }
         if (users.isEmpty()) {
             item(key = "empty_users") {
                 Text("No registered users yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1551,13 +1541,14 @@ private fun AdminUsersSecurityTab(
             itemsIndexed(users, key = { idx, user -> "user_${idx}_${user.id.ifBlank { user.userId }}" }) { _, user ->
                 val uid = user.id.ifBlank { user.userId }
                 val hasAdminDoc = adminUids.contains(uid)
+                val isAdminUser = user.role == "super_admin" || hasAdminDoc
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(user.fullName.ifBlank { "EDUSANGAM User" }, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                             StatusPill(
                                 text = "${user.role.uppercase()} • ${user.accountStatus.uppercase()}",
@@ -1569,27 +1560,66 @@ private fun AdminUsersSecurityTab(
                         if (user.phone.isNotBlank()) {
                             Text("Phone: ${user.phone}", style = MaterialTheme.typography.bodySmall, color = NavyPrimary)
                         }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            StatusPill(
+                                text = when {
+                                    isAdminUser -> "MULTI-DEVICE ADMIN"
+                                    user.hasActiveSession -> "ACTIVE SESSION"
+                                    else -> "SIGNED OUT"
+                                },
+                                containerColor = when {
+                                    isAdminUser -> GoldContainerLight
+                                    user.hasActiveSession -> SuccessContainer
+                                    else -> MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                contentColor = when {
+                                    isAdminUser -> NavyDeep
+                                    user.hasActiveSession -> SuccessGreen
+                                    else -> SlateTextSecondary
+                                }
+                            )
+                            Text(
+                                text = if (user.hasActiveSession) {
+                                    user.effectiveActiveDeviceName.ifBlank { "Android Device" }
+                                } else {
+                                    "Last: ${user.effectiveActiveDeviceName.ifBlank { "Not recorded" }}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         Text(
-                            text = "Bound Device: ${user.registeredDeviceName.ifBlank { "Cleared (Ready to bind)" }} • Resets: ${user.deviceResetCount}",
+                            text = if (user.hasActiveSession) {
+                                "Session started: ${formatTimestamp(user.sessionStartedAt ?: user.lastLoginAt)}"
+                            } else {
+                                "Last login: ${formatTimestamp(user.lastLoginAt)}"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = SlateTextSecondary
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
-                                onClick = { onResetUserDevice(user) },
-                                modifier = Modifier.weight(1f)
+                                onClick = { confirmingForceLogoutUser = user },
+                                enabled = !isAdminUser,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_force_logout_$uid")
                             ) {
-                                Icon(Icons.Default.PhonelinkErase, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Reset Device")
+                                Text(if (isAdminUser) "Admin Exempt" else "Force Logout")
                             }
                             OutlinedButton(
                                 onClick = { onToggleSuspend(user) },
+                                enabled = !isAdminUser,
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text(
                                     text = if (user.accountStatus == "suspended") "Reactivate" else "Suspend",
-                                    color = if (user.accountStatus == "suspended") SuccessGreen else ErrorCrimson
+                                    color = if (isAdminUser) SlateTextSecondary else if (user.accountStatus == "suspended") SuccessGreen else ErrorCrimson
                                 )
                             }
                         }
@@ -1625,8 +1655,70 @@ private fun AdminUsersSecurityTab(
             }
         }
 
+        // Legacy Device Reset History (Read-Only Archive — preserved with zero deletions)
+        item(key = "header_legacy_resets") {
+            SectionHeader(
+                title = "Legacy Device Reset History (${resetRequests.size})",
+                subtitle = "Read-only historical archive from the previous device-binding system"
+            )
+        }
+        if (resetRequests.isEmpty()) {
+            item(key = "empty_legacy_resets") {
+                Text(
+                    "No archived device reset records.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            itemsIndexed(resetRequests.take(25), key = { idx, req -> "legacy_reset_${idx}_${req.id}" }) { _, req ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.History, contentDescription = null, tint = SlateTextSecondary, modifier = Modifier.size(16.dp))
+                                Text(req.userEmail, style = MaterialTheme.typography.titleSmall)
+                            }
+                            StatusPill(
+                                text = req.status.ifBlank { "ARCHIVED" },
+                                containerColor = when (req.status) {
+                                    "APPROVED" -> SuccessContainer
+                                    "REJECTED" -> ErrorContainerLight
+                                    else -> WarningContainer
+                                },
+                                contentColor = when (req.status) {
+                                    "APPROVED" -> SuccessGreen
+                                    "REJECTED" -> ErrorCrimson
+                                    else -> WarningAmber
+                                }
+                            )
+                        }
+                        Text("Requested Device: ${req.requestedDeviceName}", style = MaterialTheme.typography.bodySmall)
+                        Text("Reason: ${req.reason}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            "Archived: ${formatTimestamp(req.updatedAt ?: req.createdAt)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SlateTextSecondary
+                        )
+                    }
+                }
+            }
+        }
+
         // Immutable Security & Audit Logs
-        item(key = "header_logs") { SectionHeader("Login & Device Security Logs", subtitle = "Immutable backend audit trail") }
+        item(key = "header_logs") { SectionHeader("Session & Security Audit Logs", subtitle = "Immutable backend audit trail") }
         itemsIndexed(securityLogs.take(40), key = { idx, log -> "log_${idx}_${log.id}" }) { _, log ->
             Card(
                 modifier = Modifier.fillMaxWidth(),

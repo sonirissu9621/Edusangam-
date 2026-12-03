@@ -1024,4 +1024,216 @@ test("11. Cashfree payment_gateway settings save (exact 15-field Kotlin payload 
   );
 });
 
+test("12. Single Active Session: lazy migration, device takeover, Admin Force Logout & zero purchase/PDF disruption", async () => {
+  const studentADb = studentContext(STUDENT_A_UID, "studenta@example.com").firestore();
+  const studentBDb = studentContext(STUDENT_B_UID, "studentb@example.com").firestore();
+  const adminDb = adminContext().firestore();
+  const now = pastDate(10000);
+
+  // Seed a legacy existing user doc (no new session fields), a paid PDF, purchase entitlement & transaction
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STUDENT_A_UID).set({
+      userId: STUDENT_A_UID,
+      email: "studenta@example.com",
+      fullName: "Legacy Existing Student",
+      phone: "9876543210",
+      programmePref: "Bachelor of Arts (BA)",
+      role: "student",
+      accountStatus: "active",
+      registeredDeviceId: "legacy_dev_hash_0001",
+      registeredDeviceName: "Redmi Note 10",
+      activeSessionId: "legacy_sess_01",
+      deviceResetCount: 2,
+      createdAt: now,
+      updatedAt: now,
+      lastLoginAt: now,
+    });
+    await db.collection("study_materials").doc("mat_legacy").set({
+      universityId: "univ_allahabad",
+      programmeId: "prog_uoa_ba",
+      academicYearId: "yr_ba_1",
+      semesterId: "sem_ba_1",
+      subjectId: "sub_ba_1",
+      title: "Legacy Purchased History PDF",
+      priceInr: 99,
+      pageCount: 20,
+      fileSizeBytes: 120000,
+      chunkCount: 1,
+      sha256Checksum: "0123456789abcdef0123456789abcdef",
+      published: true,
+      uploadedBy: ADMIN_UID,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("pdf_vault").doc("mat_legacy").collection("chunks").doc("chunk_0").set({
+      materialId: "mat_legacy",
+      chunkIndex: 0,
+      payloadBase64: "JVBERi0xLjQK",
+      updatedAt: now,
+    });
+    await db.collection("users").doc(STUDENT_A_UID).collection("purchases").doc("mat_legacy").set({
+      userId: STUDENT_A_UID,
+      materialId: "mat_legacy",
+      materialTitle: "Legacy Purchased History PDF",
+      transactionId: "TXN_LEGACY_01",
+      amountInr: 99,
+      paymentStatus: "SUCCESS",
+      verifiedBy: ADMIN_UID,
+      purchasedAt: now,
+    });
+    await db.collection("transactions").doc("TXN_LEGACY_01").set({
+      userId: STUDENT_A_UID,
+      userEmail: "studenta@example.com",
+      materialId: "mat_legacy",
+      materialTitle: "Legacy Purchased History PDF",
+      amountInr: 99,
+      currency: "INR",
+      gatewayProvider: "Cashfree PG",
+      status: "SUCCESS",
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  // 1) Existing legacy student logs in on a brand-new phone (lazy migration partial update)
+  await assertSucceeds(
+    studentADb.collection("users").doc(STUDENT_A_UID).update({
+      activeSessionId: "sess_migrated_device_b_0001",
+      activeDeviceId: "new_phone_hash_9999",
+      activeDeviceName: "Samsung Galaxy S24",
+      sessionStartedAt: pastDate(4000),
+      sessionMode: "single_active_session",
+      lastLoginAt: pastDate(4000),
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // Verify legacy fields, profile fields, purchases, transactions, and PDF access are 100% preserved!
+  const migratedSnap = await assertSucceeds(studentADb.collection("users").doc(STUDENT_A_UID).get());
+  const migratedData = migratedSnap.data();
+  if (
+    migratedData.registeredDeviceId !== "legacy_dev_hash_0001" ||
+    migratedData.deviceResetCount !== 2 ||
+    migratedData.fullName !== "Legacy Existing Student" ||
+    migratedData.sessionMode !== "single_active_session"
+  ) {
+    throw new Error("Legacy profile fields were not preserved during lazy migration!");
+  }
+  await assertSucceeds(
+    studentADb.collection("users").doc(STUDENT_A_UID).collection("purchases").doc("mat_legacy").get()
+  );
+  await assertSucceeds(
+    studentADb.collection("pdf_vault").doc("mat_legacy").collection("chunks").doc("chunk_0").get()
+  );
+  await assertSucceeds(studentADb.collection("transactions").doc("TXN_LEGACY_01").get());
+
+  // 2) Student logs in on a third device (session takeover partial update)
+  await assertSucceeds(
+    studentADb.collection("users").doc(STUDENT_A_UID).update({
+      activeSessionId: "sess_takeover_device_c_0002",
+      activeDeviceId: "third_phone_hash_7777",
+      activeDeviceName: "OnePlus 13",
+      sessionStartedAt: pastDate(3000),
+      sessionMode: "single_active_session",
+      lastLoginAt: pastDate(3000),
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // 3) Anti-tampering: Student CANNOT set sessionRevokedAt, clear activeSessionId, or alter registeredDeviceId/role
+  await assertFails(
+    studentADb.collection("users").doc(STUDENT_A_UID).update({
+      activeSessionId: "sess_tamper_0003",
+      sessionRevokedAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertFails(
+    studentADb.collection("users").doc(STUDENT_A_UID).update({
+      activeSessionId: "",
+      activeDeviceId: "",
+      activeDeviceName: "",
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertFails(
+    studentADb.collection("users").doc(STUDENT_A_UID).update({
+      activeSessionId: "sess_tamper_0004",
+      registeredDeviceId: "overwritten_legacy_id",
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertFails(
+    studentBDb.collection("users").doc(STUDENT_A_UID).update({
+      activeSessionId: "sess_hijack_by_b_0001",
+      activeDeviceId: "attacker_device",
+      activeDeviceName: "Attacker Phone",
+      sessionStartedAt: pastDate(2000),
+      sessionMode: "single_active_session",
+      lastLoginAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // 4) Super Admin executes Force Logout (clears activeSessionId & stamps sessionRevokedAt)
+  await assertSucceeds(
+    adminDb.collection("users").doc(STUDENT_A_UID).update({
+      activeSessionId: "",
+      activeDeviceId: "",
+      activeDeviceName: "",
+      sessionRevokedAt: pastDate(1500),
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // 5) Student signs back in after Force Logout and still has full access to purchased PDFs
+  await assertSucceeds(
+    studentADb.collection("users").doc(STUDENT_A_UID).update({
+      activeSessionId: "sess_relogin_after_admin_0005",
+      activeDeviceId: "third_phone_hash_7777",
+      activeDeviceName: "OnePlus 13",
+      sessionStartedAt: pastDate(500),
+      sessionMode: "single_active_session",
+      lastLoginAt: pastDate(500),
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(
+    studentADb.collection("pdf_vault").doc("mat_legacy").collection("chunks").doc("chunk_0").get()
+  );
+
+  // 6) New Single Active Session security log event types are accepted and remain append-only
+  for (const eventType of [
+    "SESSION_MIGRATED",
+    "SESSION_STARTED",
+    "SESSION_TAKEN_OVER",
+    "SESSION_REVOKED_BY_OTHER_DEVICE",
+  ]) {
+    await assertSucceeds(
+      studentADb.collection("security_logs").doc(`log_${eventType}`).set({
+        userId: STUDENT_A_UID,
+        userEmail: "studenta@example.com",
+        eventType,
+        deviceId: "third_phone_hash_7777",
+        deviceName: "OnePlus 13",
+        details: `Audit check for ${eventType}`,
+        createdAt: pastDate(400),
+      })
+    );
+  }
+  await assertSucceeds(
+    adminDb.collection("security_logs").doc("log_SESSION_FORCE_LOGGED_OUT").set({
+      userId: STUDENT_A_UID,
+      userEmail: "studenta@example.com",
+      eventType: "SESSION_FORCE_LOGGED_OUT",
+      deviceId: "ADMIN_PANEL",
+      deviceName: "Super Admin Force Logout",
+      details: "Admin terminated active session",
+      createdAt: pastDate(300),
+    })
+  );
+});
+
+
 

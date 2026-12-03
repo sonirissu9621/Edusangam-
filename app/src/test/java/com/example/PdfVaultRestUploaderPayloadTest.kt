@@ -202,9 +202,21 @@ class PdfVaultRestUploaderPayloadTest {
         assertEquals("active", fields["accountStatus"]?.get("stringValue"))
         assertEquals("0", fields["deviceResetCount"]?.get("integerValue"))
         assertEquals("Bachelor of Arts (BA)", fields["programmePref"]?.get("stringValue"))
+        assertEquals(
+            "dev_abcdef0123456789abcdef0123456789abcdef01",
+            fields["activeDeviceId"]?.get("stringValue")
+        )
+        assertEquals(
+            "Xiaomi 23076PC4BI (Android 14)",
+            fields["activeDeviceName"]?.get("stringValue")
+        )
+        assertEquals("single_active_session", fields["sessionMode"]?.get("stringValue"))
         assertTrue(!fields.containsKey("phone"))
 
         val transforms = write["updateTransforms"] as List<Map<String, Any?>>
-        assertEquals(setOf("createdAt", "updatedAt", "lastLoginAt"), transforms.map { it["fieldPath"] }.toSet())
+        assertEquals(
+            setOf("sessionStartedAt", "createdAt", "updatedAt", "lastLoginAt"),
+            transforms.map { it["fieldPath"] }.toSet()
+        )
     }
 }

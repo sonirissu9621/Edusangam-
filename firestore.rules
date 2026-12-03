@@ -62,7 +62,9 @@ service cloud.firestore {
         data.keys().hasOnly([
           'userId', 'email', 'fullName', 'phone', 'programmePref', 'role',
           'accountStatus', 'registeredDeviceId', 'registeredDeviceName',
-          'activeSessionId', 'deviceResetCount', 'createdAt', 'updatedAt', 'lastLoginAt'
+          'activeSessionId', 'activeDeviceId', 'activeDeviceName',
+          'sessionStartedAt', 'sessionMode', 'sessionRevokedAt',
+          'deviceResetCount', 'createdAt', 'updatedAt', 'lastLoginAt'
         ]) &&
         data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
@@ -74,6 +76,11 @@ service cloud.firestore {
         data.registeredDeviceId is string && data.registeredDeviceId.size() <= 128 &&
         data.registeredDeviceName is string && data.registeredDeviceName.size() <= 120 &&
         data.activeSessionId is string && data.activeSessionId.size() <= 128 &&
+        isOptionalString(data, 'activeDeviceId', 128) &&
+        isOptionalString(data, 'activeDeviceName', 120) &&
+        isOptionalTimestamp(data, 'sessionStartedAt') &&
+        (!('sessionMode' in data) || data.sessionMode == null || data.sessionMode in ['single_active_session']) &&
+        isOptionalTimestamp(data, 'sessionRevokedAt') &&
         data.deviceResetCount is int && data.deviceResetCount >= 0 && data.deviceResetCount <= 1000 &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt) &&
@@ -356,7 +363,9 @@ service cloud.firestore {
           'DEVICE_BOUND', 'LOGIN_VERIFIED', 'DEVICE_MISMATCH_DENIED',
           'DEVICE_RESET_REQUESTED', 'DEVICE_RESET_AUTHORIZED',
           'PAYMENT_VERIFIED', 'PDF_UPLOADED', 'ADMIN_ROLE_CHANGED',
-          'BROADCAST_SENT'
+          'BROADCAST_SENT',
+          'SESSION_MIGRATED', 'SESSION_STARTED', 'SESSION_TAKEN_OVER',
+          'SESSION_REVOKED_BY_OTHER_DEVICE', 'SESSION_FORCE_LOGGED_OUT'
         ] &&
         data.deviceId is string && data.deviceId.size() <= 128 &&
         data.deviceName is string && data.deviceName.size() <= 120 &&
@@ -478,9 +487,11 @@ service cloud.firestore {
         incoming().userId == request.auth.uid &&
         incoming().accountStatus == 'active' &&
         incoming().deviceResetCount == 0 &&
+        (!('sessionRevokedAt' in incoming()) || isAdmin()) &&
         (incoming().role == 'student' || (incoming().role == 'super_admin' && isAdmin()));
 
-      // Action-based update: normal users can edit profile/session or bind device ONLY when reset (registeredDeviceId == '')
+      // Action-based update: supports Single Active Session establishment/takeover, profile edits,
+      // Super Admin Force Logout / management, and dual-compatible legacy v2.6 client updates
       allow update: if isSignedIn() && isValidId(userId) &&
         isValidUserProfile(incoming()) &&
         incoming().userId == existing().userId &&
@@ -493,7 +504,7 @@ service cloud.firestore {
             incoming().accountStatus == existing().accountStatus &&
             incoming().deviceResetCount == existing().deviceResetCount &&
             (
-              // Action 1: Profile & session update without changing registeredDeviceId
+              // Action 1: Profile & legacy session update without changing registeredDeviceId
               (
                 incoming().registeredDeviceId == existing().registeredDeviceId &&
                 incoming().registeredDeviceName == existing().registeredDeviceName &&
@@ -501,7 +512,18 @@ service cloud.firestore {
                   'fullName', 'phone', 'programmePref', 'activeSessionId', 'lastLoginAt', 'updatedAt'
                 ])
               ) ||
-              // Action 2: Re-bind device ONLY after Super Admin authorized a device reset
+              // Action 2: Single Active Session establish, lazy migration, or new-device takeover
+              // Preserves all existing profile, legacy device, role, and revocation metadata
+              (
+                incoming().registeredDeviceId == existing().registeredDeviceId &&
+                incoming().registeredDeviceName == existing().registeredDeviceName &&
+                incoming().activeSessionId.size() >= 8 &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'activeSessionId', 'activeDeviceId', 'activeDeviceName',
+                  'sessionStartedAt', 'sessionMode', 'lastLoginAt', 'updatedAt'
+                ])
+              ) ||
+              // Action 3: Dual-compatible legacy v2.6 re-bind after admin device reset
               (
                 existing().registeredDeviceId == '' &&
                 incoming().registeredDeviceId.size() >= 8 &&

@@ -39,6 +39,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -69,16 +70,14 @@ import com.example.data.DeviceIdentity
 import com.example.data.DeviceSecurityManager
 import com.example.data.EduSangamRepository
 import com.example.data.NotificationChannelHelper
-import com.example.data.authStateFlow
+import com.example.data.SessionPreferencesStore
 import com.example.model.AccessLevel
 import com.example.model.EduSangamConstants
-import com.example.model.PaymentGatewayConfig
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.payment.CashfreePaymentBridge
 import com.example.payment.CashfreeSdkEvent
 import com.example.ui.components.AppUpdateDialogHost
-import com.example.ui.components.DeviceMismatchGuardScreen
 import com.example.ui.components.EmptyAcademicState
 import com.example.ui.components.LoadingScreenBox
 import com.example.ui.navigation.Routes
@@ -98,11 +97,10 @@ import com.example.viewmodel.CommunicationViewModel
 import com.example.viewmodel.SessionStatus
 import com.example.viewmodel.SessionViewModel
 import com.google.firebase.Firebase
-import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 
 private data class TopLevelDestination(
     val route: String,
@@ -142,6 +140,9 @@ fun EduSangamApp(
     var splashDone by remember { mutableStateOf(false) }
     var unauthView by remember { mutableStateOf(UnauthView.LOGIN) }
     var currentUser by remember(resolvedAuth) { mutableStateOf(resolvedAuth?.currentUser) }
+    var sessionNoticeMessage by remember { mutableStateOf<String?>(null) }
+    var suppressAutoSignIn by remember { mutableStateOf(false) }
+    var interactiveSignInNonce by remember { mutableIntStateOf(0) }
 
     DisposableEffect(resolvedAuth) {
         val authInstance = resolvedAuth ?: return@DisposableEffect onDispose {}
@@ -162,9 +163,9 @@ fun EduSangamApp(
         }
     )
 
-    // Attempt silent Google auto-sign-in once during Splash
+    // Attempt silent Google auto-sign-in once during Splash (never after a forced or manual sign-out)
     LaunchedEffect(resolvedAuth) {
-        if (resolvedAuth != null) {
+        if (resolvedAuth != null && !suppressAutoSignIn && resolvedAuth.currentUser == null) {
             AuthManager.attemptAutoSignIn(
                 context = context,
                 onAuthSuccess = { currentUser = resolvedAuth.currentUser },
@@ -215,12 +216,20 @@ fun EduSangamApp(
         appUpdateViewModel.checkForUpdates(isManualCheck = true)
     }
 
+    val onInteractiveAuthSuccess: () -> Unit = {
+        sessionNoticeMessage = null
+        suppressAutoSignIn = false
+        interactiveSignInNonce += 1
+        currentUser = resolvedAuth?.currentUser
+    }
+
     val user = currentUser
     if (user == null) {
         // Unauthenticated flow — ZERO Firestore listeners instantiated here!
         when (unauthView) {
             UnauthView.LOGIN -> LoginScreen(
-                onAuthSuccess = { currentUser = resolvedAuth?.currentUser },
+                authErrorMessage = sessionNoticeMessage,
+                onAuthSuccess = onInteractiveAuthSuccess,
                 onContinueAsGuest = { unauthView = UnauthView.GUEST_APP },
                 onNavigateToRegistration = { unauthView = UnauthView.REGISTRATION },
                 onNavigateToForgotPassword = { unauthView = UnauthView.FORGOT_PASSWORD },
@@ -230,7 +239,7 @@ fun EduSangamApp(
             UnauthView.REGISTRATION -> RegistrationScreen(
                 isAlreadySignedInWithGoogle = false,
                 deviceDisplayName = deviceIdentity.deviceDisplayName,
-                onGoogleSignUpSuccess = { currentUser = resolvedAuth?.currentUser },
+                onGoogleSignUpSuccess = onInteractiveAuthSuccess,
                 onBack = { unauthView = UnauthView.LOGIN }
             )
 
@@ -242,7 +251,7 @@ fun EduSangamApp(
                 isSignedIn = false,
                 isSuperAdmin = false,
                 currentEmail = null,
-                onAuthSuccess = { currentUser = resolvedAuth?.currentUser },
+                onAuthSuccess = onInteractiveAuthSuccess,
                 onOpenAdminDashboard = {},
                 onSignOut = {},
                 onBack = { unauthView = UnauthView.LOGIN }
@@ -255,17 +264,25 @@ fun EduSangamApp(
             )
         }
     } else {
-        // Authenticated session keyed strictly by UID so switching accounts cleanly resets all ViewModels & listeners
-        key(user.uid) {
+        // Authenticated session keyed by UID + interactive sign-in nonce so switching accounts or fresh logins cleanly initialize SessionViewModel
+        key(user.uid, interactiveSignInNonce) {
             AuthenticatedEduSangamShell(
                 userId = user.uid,
                 userEmail = user.email,
                 emailVerified = user.isEmailVerified,
                 deviceIdentity = deviceIdentity,
+                isInteractiveFreshSignIn = interactiveSignInNonce > 0,
+                signInNonce = interactiveSignInNonce,
                 pendingNotificationDestination = pendingNotificationDestination,
                 onConsumeNotificationDestination = onConsumeNotificationDestination,
                 onCheckForUpdates = triggerManualUpdateCheck,
-                onSignedOut = { unauthView = UnauthView.LOGIN }
+                onSignedOut = { notice ->
+                    sessionNoticeMessage = notice
+                    suppressAutoSignIn = true
+                    interactiveSignInNonce = 0
+                    currentUser = null
+                    unauthView = UnauthView.LOGIN
+                }
             )
         }
     }
@@ -437,10 +454,6 @@ private fun GuestExplorerShell(
             composable(Routes.CONTACT_SUPPORT) {
                 ContactSupportScreen(
                     isSignedIn = false,
-                    currentDeviceId = deviceIdentity.deviceIdHash,
-                    isSubmitting = false,
-                    feedbackMessage = null,
-                    onSubmitDeviceResetRequest = {},
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -449,7 +462,8 @@ private fun GuestExplorerShell(
 }
 
 /**
- * Authenticated Shell: Enforces single-device registration & continuous session validation
+ * Authenticated Shell: Enforces backward-compatible Single Active Session validation
+ * (with automatic old-device sign-out for students and multi-device exemption for Super Admins)
  * before composing any catalog, checkout, reader, or Super Admin screens.
  */
 @Composable
@@ -458,16 +472,18 @@ private fun AuthenticatedEduSangamShell(
     userEmail: String?,
     emailVerified: Boolean,
     deviceIdentity: DeviceIdentity,
+    isInteractiveFreshSignIn: Boolean,
+    signInNonce: Int,
     pendingNotificationDestination: PendingNotificationDestination?,
     onConsumeNotificationDestination: () -> Unit,
     onCheckForUpdates: () -> Unit,
-    onSignedOut: () -> Unit
+    onSignedOut: (noticeMessage: String?) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     val sessionViewModel: SessionViewModel = viewModel(
-        key = "session_$userId",
+        key = "session_${userId}_$signInNonce",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
@@ -475,10 +491,12 @@ private fun AuthenticatedEduSangamShell(
                 val db = FirebaseFirestore.getInstance(databaseId)
                 SessionViewModel(
                     repository = EduSangamRepository(db, databaseId = databaseId),
+                    sessionPreferencesStore = SessionPreferencesStore(app.applicationContext),
                     currentUserId = userId,
                     currentEmail = userEmail,
                     emailVerified = emailVerified,
-                    deviceIdentity = deviceIdentity
+                    deviceIdentity = deviceIdentity,
+                    isInteractiveFreshSignIn = isInteractiveFreshSignIn
                 )
             }
         }
@@ -486,15 +504,18 @@ private fun AuthenticatedEduSangamShell(
 
     val sessionUi by sessionViewModel.uiState.collectAsStateWithLifecycle()
 
-    val performSignOut: () -> Unit = {
-        AuthManager.signOut(context, scope) {
-            onSignedOut()
+    val performSignOut: (String?) -> Unit = { notice ->
+        scope.launch {
+            sessionViewModel.clearLocalSessionForSignOut()
+            AuthManager.signOut(context, scope) {
+                onSignedOut(notice)
+            }
         }
     }
 
     when (val status = sessionUi.status) {
         is SessionStatus.Checking -> {
-            LoadingScreenBox("Verifying single-device security binding…")
+            LoadingScreenBox("Verifying your active session…")
         }
 
         is SessionStatus.NeedsRegistration -> {
@@ -508,22 +529,18 @@ private fun AuthenticatedEduSangamShell(
                 onCompleteRegistration = { name, phone, prog ->
                     sessionViewModel.completeRegistration(name, phone, prog)
                 },
-                onBack = performSignOut
+                onBack = { performSignOut(null) }
             )
         }
 
-        is SessionStatus.DeviceBlocked -> {
-            DeviceMismatchGuardScreen(
-                registeredDeviceName = status.registeredDeviceName,
-                currentDeviceName = deviceIdentity.deviceDisplayName,
-                isSubmitting = sessionUi.isSubmitting,
-                requestSubmitted = sessionUi.resetRequestSubmitted,
-                feedbackMessage = sessionUi.feedbackMessage,
-                onSubmitResetRequest = { reason ->
-                    sessionViewModel.submitDeviceResetRequest(status.registeredDeviceId, reason)
-                },
-                onSignOut = performSignOut
-            )
+        is SessionStatus.ForceSignedOut -> {
+            LoadingScreenBox("Signing out this device…")
+            LaunchedEffect(status.reason) {
+                sessionViewModel.clearLocalSessionForSignOut()
+                AuthManager.signOut(context, scope) {
+                    onSignedOut(status.reason)
+                }
+            }
         }
 
         is SessionStatus.Suspended -> {
@@ -532,18 +549,7 @@ private fun AuthenticatedEduSangamShell(
                     title = "Account Suspended",
                     description = "Your EDUSANGAM account (${status.profile.email}) has been suspended by the administrator. Please contact support for assistance.",
                     actionLabel = "Sign Out",
-                    onAction = performSignOut
-                )
-            }
-        }
-
-        is SessionStatus.SessionRevoked -> {
-            Box(Modifier.fillMaxSize().padding(20.dp)) {
-                EmptyAcademicState(
-                    title = "Session Security Update",
-                    description = status.reason,
-                    actionLabel = "Re-Verify Session",
-                    onAction = { sessionViewModel.verifySessionAndDevice() }
+                    onAction = { performSignOut(null) }
                 )
             }
         }
@@ -554,7 +560,7 @@ private fun AuthenticatedEduSangamShell(
                     title = "Session Verification Error",
                     description = status.message,
                     actionLabel = "Retry",
-                    onAction = { sessionViewModel.verifySessionAndDevice() }
+                    onAction = { sessionViewModel.verifySession() }
                 )
             }
         }
@@ -569,7 +575,7 @@ private fun AuthenticatedEduSangamShell(
                 pendingNotificationDestination = pendingNotificationDestination,
                 onConsumeNotificationDestination = onConsumeNotificationDestination,
                 onCheckForUpdates = onCheckForUpdates,
-                onSignOut = performSignOut
+                onSignOut = { performSignOut(null) }
             )
         }
     }
@@ -1208,15 +1214,9 @@ private fun VerifiedMainAppNavigation(
                     isSignedIn = true,
                     isSuperAdmin = isSuperAdmin,
                     supportConfig = supportConfig,
-                    currentDeviceId = profile.registeredDeviceId,
-                    isSubmitting = sessionUi.isSubmitting,
-                    feedbackMessage = sessionUi.feedbackMessage,
                     onEditSupportConfig = if (isSuperAdmin && adminViewModel != null) {
                         { showInlineSupportEdit = true }
                     } else null,
-                    onSubmitDeviceResetRequest = { reason ->
-                        sessionViewModel.submitDeviceResetRequest(profile.registeredDeviceId, reason)
-                    },
                     onBack = { navController.popBackStack() }
                 )
             }

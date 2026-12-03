@@ -467,7 +467,7 @@ fun MyProfileScreen(
                 )
             }
             ProfileNavRow(Icons.Default.Info, "About EDUSANGAM", "Learn • Connect • Grow", onOpenAbout)
-            ProfileNavRow(Icons.Default.SupportAgent, "Contact & Support", "Help, device resets & queries", onOpenSupport)
+            ProfileNavRow(Icons.Default.SupportAgent, "Contact & Support", "Account help, payments & queries", onOpenSupport)
             return@Column
         }
 
@@ -510,7 +510,7 @@ fun MyProfileScreen(
             }
         }
 
-        // Registered Single Device Card
+        // Active Session Security Card
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -523,14 +523,18 @@ fun MyProfileScreen(
             ) {
                 Icon(Icons.Default.PhonelinkLock, contentDescription = null, tint = GoldDark)
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Registered Single Device", style = MaterialTheme.typography.titleSmall)
+                    Text("Active Session Security", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        text = profile.registeredDeviceName.ifBlank { currentDeviceName },
+                        text = profile.effectiveActiveDeviceName.ifBlank { currentDeviceName },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "Resets authorized: ${profile.deviceResetCount} • Account Status: ${profile.accountStatus.uppercase()}",
+                        text = if (accessLevel == AccessLevel.SUPER_ADMIN) {
+                            "Multi-Device Admin Access • Status: ${profile.accountStatus.uppercase()}"
+                        } else {
+                            "Single Active Session • Status: ${profile.accountStatus.uppercase()}"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = SuccessGreen
                     )
@@ -605,7 +609,7 @@ fun MyProfileScreen(
             ProfileNavRow(
                 Icons.Default.AdminPanelSettings,
                 "Super Admin Dashboard",
-                "Owner CMS, PDF Vault Uploads, Payments & Device Resets",
+                "Owner CMS, PDF Vault Uploads, Payments & Session Security",
                 onOpenSuperAdmin
             )
         }
@@ -621,7 +625,7 @@ fun MyProfileScreen(
             )
         }
         ProfileNavRow(Icons.Default.Info, "About EDUSANGAM", "Mission, branding & content protection", onOpenAbout)
-        ProfileNavRow(Icons.Default.SupportAgent, "Contact & Support", "Device reset help & merchant support", onOpenSupport)
+        ProfileNavRow(Icons.Default.SupportAgent, "Contact & Support", "Account help, payment queries & official contacts", onOpenSupport)
 
         HorizontalDivider()
 
@@ -708,7 +712,7 @@ fun AboutEduSangamScreen(onBack: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "Every study material PDF is individually curated, independently priced, and delivered inside EDUSANGAM's protected in-app reader with visible user watermarking and single-device session verification.",
+                        text = "Every study material PDF is individually curated, independently priced, and delivered inside EDUSANGAM's protected in-app reader with visible user watermarking and Single Active Session security.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -744,16 +748,11 @@ fun ContactSupportScreen(
     isSignedIn: Boolean,
     isSuperAdmin: Boolean = false,
     supportConfig: SupportContactConfig = SupportContactConfig(),
-    currentDeviceId: String,
-    isSubmitting: Boolean,
-    feedbackMessage: String?,
     onEditSupportConfig: (() -> Unit)? = null,
-    onSubmitDeviceResetRequest: (String) -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    var resetReason by remember { mutableStateOf("") }
     var copiedLabel by remember { mutableStateOf<String?>(null) }
 
     val hasAnyContact = supportConfig.supportEmail.isNotBlank() ||
@@ -934,37 +933,19 @@ fun ContactSupportScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.55f))
                 ) {
-                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Request Single-Device Reset", style = MaterialTheme.typography.titleMedium)
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.PhonelinkLock, contentDescription = null, tint = GoldDark)
+                            Text("Switching Devices? (Single Active Session)", style = MaterialTheme.typography.titleMedium)
+                        }
                         Text(
-                            text = "Planning to switch to a new Android phone? Submit a request here. Only the EDUSANGAM Super Admin can authorize device resets.",
+                            text = "You no longer need to wait for a manual device reset. Simply sign in with your original Google account on your new Android phone — your previous device will be signed out automatically and all your purchased PDFs will remain ready in My Library.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (!feedbackMessage.isNullOrBlank()) {
-                            Surface(color = GoldContainerLight, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                Text(feedbackMessage, style = MaterialTheme.typography.bodySmall, color = NavyDeep, modifier = Modifier.padding(10.dp))
-                            }
-                        }
-                        OutlinedTextField(
-                            value = resetReason,
-                            onValueChange = { resetReason = it },
-                            label = { Text("Reason for device reset") },
-                            placeholder = { Text("e.g., Switching to a new smartphone") },
-                            minLines = 2,
-                            modifier = Modifier.fillMaxWidth().testTag("support_reset_reason_input")
-                        )
-                        Button(
-                            onClick = {
-                                onSubmitDeviceResetRequest(resetReason)
-                                resetReason = ""
-                            },
-                            enabled = !isSubmitting && resetReason.trim().length >= 3,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("support_submit_reset_button"),
-                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
-                        ) {
-                            Text("Submit Device Reset Request")
-                        }
                     }
                 }
             }

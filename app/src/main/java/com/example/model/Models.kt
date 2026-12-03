@@ -32,11 +32,25 @@ data class UserProfile(
     val registeredDeviceId: String = "",
     val registeredDeviceName: String = "",
     val activeSessionId: String = "",
+    val activeDeviceId: String = "",
+    val activeDeviceName: String = "",
+    @ServerTimestamp val sessionStartedAt: Timestamp? = null,
+    val sessionMode: String = "",
+    @ServerTimestamp val sessionRevokedAt: Timestamp? = null,
     val deviceResetCount: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
     @ServerTimestamp val lastLoginAt: Timestamp? = null
-)
+) {
+    val isSingleSessionMigrated: Boolean
+        get() = sessionMode == EduSangamConstants.SESSION_MODE_SINGLE_ACTIVE
+
+    val effectiveActiveDeviceName: String
+        get() = activeDeviceName.ifBlank { registeredDeviceName }
+
+    val hasActiveSession: Boolean
+        get() = activeSessionId.isNotBlank()
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -400,5 +414,8 @@ object EduSangamConstants {
     const val DEFAULT_PAYMENT_WORKER_BASE_URL = "https://edusangam-payment.rishabhsoni962.workers.dev"
     const val DEFAULT_CASHFREE_ENVIRONMENT = "PRODUCTION"
     const val COMING_SOON_TEXT = "Coming Soon – We're working hard to bring this programme to EDUSANGAM."
+    const val SESSION_MODE_SINGLE_ACTIVE = "single_active_session"
+    const val SINGLE_SESSION_POLICY_TEXT =
+        "Single Active Session Security: You can stay signed in on one device at a time. Signing in on a new device automatically signs out your previous device while keeping all purchased PDFs intact."
     const val DEVICE_MISMATCH_TEXT = "This account is already registered on another device. Only one device is allowed per account."
 }

@@ -4,8 +4,10 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.DeviceIdentity
-import com.example.data.DeviceRegistrationOutcome
 import com.example.data.EduSangamRepository
+import com.example.data.SessionDecisionPolicy
+import com.example.data.SessionPreferencesStore
+import com.example.data.SessionVerificationOutcome
 import com.example.model.AccessLevel
 import com.example.model.UserProfile
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -27,12 +29,7 @@ sealed interface SessionStatus {
         val accessLevel: AccessLevel,
         val sessionId: String
     ) : SessionStatus
-    data class DeviceBlocked(
-        val registeredDeviceName: String,
-        val registeredDeviceId: String,
-        val profile: UserProfile
-    ) : SessionStatus
-    data class SessionRevoked(val reason: String) : SessionStatus
+    data class ForceSignedOut(val reason: String) : SessionStatus
     data class Suspended(val profile: UserProfile) : SessionStatus
     data class Error(val message: String) : SessionStatus
 }
@@ -40,16 +37,17 @@ sealed interface SessionStatus {
 data class SessionUiState(
     val status: SessionStatus = SessionStatus.Checking,
     val isSubmitting: Boolean = false,
-    val feedbackMessage: String? = null,
-    val resetRequestSubmitted: Boolean = false
+    val feedbackMessage: String? = null
 )
 
 class SessionViewModel(
     private val repository: EduSangamRepository,
+    private val sessionPreferencesStore: SessionPreferencesStore,
     private val currentUserId: String,
     private val currentEmail: String?,
     private val emailVerified: Boolean,
-    private val deviceIdentity: DeviceIdentity
+    private val deviceIdentity: DeviceIdentity,
+    private val isInteractiveFreshSignIn: Boolean
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SessionUiState())
@@ -61,17 +59,23 @@ class SessionViewModel(
     private var profileWatcherJob: Job? = null
 
     init {
-        verifySessionAndDevice()
+        verifySession()
     }
 
-    fun verifySessionAndDevice() {
+    fun verifySession() {
         verificationJob?.cancel()
         verificationJob = viewModelScope.launch {
             _uiState.update { it.copy(status = SessionStatus.Checking, feedbackMessage = null) }
             val outcomeResult = withTimeoutOrNull(15_000L) {
                 val adminFlag = repository.checkIsSuperAdmin(currentUserId, currentEmail, emailVerified)
                 isVerifiedAdmin = adminFlag
-                repository.verifyOrInspectUserDevice(deviceIdentity, adminFlag)
+                val storedSessionId = sessionPreferencesStore.getLocalSessionId(currentUserId)
+                repository.verifyOrEstablishSession(
+                    device = deviceIdentity,
+                    isAdminAccount = adminFlag,
+                    localSessionId = storedSessionId,
+                    isInteractiveFreshSignIn = isInteractiveFreshSignIn
+                )
             }
             if (outcomeResult == null) {
                 _uiState.update {
@@ -86,7 +90,7 @@ class SessionViewModel(
             outcomeResult
                 .onSuccess { outcome ->
                     when (outcome) {
-                        is DeviceRegistrationOutcome.NeedsOnboarding -> {
+                        is SessionVerificationOutcome.NeedsOnboarding -> {
                             _uiState.update {
                                 it.copy(
                                     status = SessionStatus.NeedsRegistration(
@@ -96,24 +100,23 @@ class SessionViewModel(
                                 )
                             }
                         }
-                        is DeviceRegistrationOutcome.DeviceMismatch -> {
-                            _uiState.update {
-                                it.copy(
-                                    status = SessionStatus.DeviceBlocked(
-                                        registeredDeviceName = outcome.registeredDeviceName,
-                                        registeredDeviceId = outcome.registeredDeviceId,
-                                        profile = outcome.profile
-                                    )
-                                )
-                            }
-                        }
-                        is DeviceRegistrationOutcome.AccountSuspended -> {
+                        is SessionVerificationOutcome.AccountSuspended -> {
                             _uiState.update {
                                 it.copy(status = SessionStatus.Suspended(outcome.profile))
                             }
                         }
-                        is DeviceRegistrationOutcome.Verified -> {
+                        is SessionVerificationOutcome.SessionSuperseded -> {
+                            activeSessionId = null
+                            sessionPreferencesStore.clearLocalSessionId(currentUserId)
+                            _uiState.update {
+                                it.copy(status = SessionStatus.ForceSignedOut(outcome.reason))
+                            }
+                        }
+                        is SessionVerificationOutcome.Verified -> {
                             activeSessionId = outcome.sessionId
+                            if (!isVerifiedAdmin) {
+                                sessionPreferencesStore.saveLocalSessionId(currentUserId, outcome.sessionId)
+                            }
                             val accessLevel = if (isVerifiedAdmin) AccessLevel.SUPER_ADMIN else AccessLevel.REGISTERED_USER
                             _uiState.update {
                                 it.copy(
@@ -130,7 +133,7 @@ class SessionViewModel(
                 }
                 .onFailure { e ->
                     _uiState.update {
-                        it.copy(status = SessionStatus.Error(e.localizedMessage ?: "Failed to verify device session."))
+                        it.copy(status = SessionStatus.Error(e.localizedMessage ?: "Failed to verify active session."))
                     }
                 }
         }
@@ -161,6 +164,9 @@ class SessionViewModel(
                 }
                 result.onSuccess { verified ->
                     activeSessionId = verified.sessionId
+                    if (!isVerifiedAdmin) {
+                        sessionPreferencesStore.saveLocalSessionId(currentUserId, verified.sessionId)
+                    }
                     val accessLevel = if (isVerifiedAdmin) AccessLevel.SUPER_ADMIN else AccessLevel.REGISTERED_USER
                     _uiState.update {
                         it.copy(
@@ -215,27 +221,10 @@ class SessionViewModel(
         }
     }
 
-    fun submitDeviceResetRequest(currentRegisteredDeviceId: String, reason: String) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isSubmitting = true, feedbackMessage = null) }
-            repository.submitDeviceResetRequest(
-                currentDeviceId = currentRegisteredDeviceId,
-                requestedDevice = deviceIdentity,
-                reason = reason
-            ).onSuccess {
-                _uiState.update {
-                    it.copy(
-                        isSubmitting = false,
-                        resetRequestSubmitted = true,
-                        feedbackMessage = "Device reset request submitted to Super Admin for authorization."
-                    )
-                }
-            }.onFailure { e ->
-                _uiState.update {
-                    it.copy(isSubmitting = false, feedbackMessage = e.localizedMessage ?: "Failed to submit request.")
-                }
-            }
-        }
+    suspend fun clearLocalSessionForSignOut() {
+        profileWatcherJob?.cancel()
+        activeSessionId = null
+        sessionPreferencesStore.clearLocalSessionId(currentUserId)
     }
 
     fun clearFeedback() {
@@ -243,8 +232,9 @@ class SessionViewModel(
     }
 
     /**
-     * Continuously monitors the user's Firestore profile to immediately revoke access
-     * if Super Admin resets the device, suspends the account, or another session supersedes this one.
+     * Continuously monitors the user's Firestore profile to immediately sign out the student's
+     * old device if another device logs in or if Super Admin triggers Force Logout.
+     * Super Admins are exempt so they can manage EduSangam across multiple devices simultaneously.
      */
     private fun startContinuousSessionWatch() {
         profileWatcherJob?.cancel()
@@ -259,52 +249,45 @@ class SessionViewModel(
                 }
                 .collect { profile ->
                     if (profile == null) return@collect
-                    if (profile.accountStatus == "suspended" && !isVerifiedAdmin) {
-                        _uiState.update { it.copy(status = SessionStatus.Suspended(profile)) }
-                        return@collect
-                    }
-                    if (profile.registeredDeviceId.isBlank()) {
-                        _uiState.update {
-                            it.copy(
-                                status = SessionStatus.SessionRevoked(
-                                    "Your device registration was reset by the Super Admin. Please sign in again to bind your authorized device."
-                                )
-                            )
-                        }
-                        return@collect
-                    }
-                    if (profile.registeredDeviceId != deviceIdentity.deviceIdHash) {
-                        _uiState.update {
-                            it.copy(
-                                status = SessionStatus.DeviceBlocked(
-                                    registeredDeviceName = profile.registeredDeviceName,
-                                    registeredDeviceId = profile.registeredDeviceId,
-                                    profile = profile
-                                )
-                            )
-                        }
-                        return@collect
-                    }
                     val expectedSession = activeSessionId
-                    if (expectedSession != null && profile.activeSessionId.isNotBlank() && profile.activeSessionId != expectedSession) {
-                        _uiState.update {
-                            it.copy(
-                                status = SessionStatus.SessionRevoked(
-                                    "A newer login session was verified on your registered device. Please refresh to continue."
-                                )
-                            )
-                        }
-                        return@collect
-                    }
-                    val accessLevel = if (isVerifiedAdmin) AccessLevel.SUPER_ADMIN else AccessLevel.REGISTERED_USER
-                    _uiState.update {
-                        it.copy(
-                            status = SessionStatus.Active(
-                                profile = profile,
-                                accessLevel = accessLevel,
-                                sessionId = expectedSession ?: profile.activeSessionId
-                            )
+                    when (
+                        val decision = SessionDecisionPolicy.evaluateRealtimeProfileSnapshot(
+                            profile = profile,
+                            localSessionId = expectedSession,
+                            isAdminAccount = isVerifiedAdmin
                         )
+                    ) {
+                        is SessionDecisionPolicy.RealtimeSnapshotDecision.Suspended -> {
+                            _uiState.update { it.copy(status = SessionStatus.Suspended(decision.profile)) }
+                        }
+                        is SessionDecisionPolicy.RealtimeSnapshotDecision.ForceSignOut -> {
+                            if (decision.triggeredByOtherDevice) {
+                                repository.logSessionRevokedByOtherDeviceBestEffort(
+                                    userId = currentUserId,
+                                    userEmail = currentEmail.orEmpty().ifBlank { profile.email },
+                                    device = deviceIdentity,
+                                    otherDeviceName = decision.otherDeviceName
+                                )
+                            }
+                            activeSessionId = null
+                            sessionPreferencesStore.clearLocalSessionId(currentUserId)
+                            _uiState.update {
+                                it.copy(status = SessionStatus.ForceSignedOut(decision.reason))
+                            }
+                            profileWatcherJob?.cancel()
+                        }
+                        SessionDecisionPolicy.RealtimeSnapshotDecision.KeepActive -> {
+                            val accessLevel = if (isVerifiedAdmin) AccessLevel.SUPER_ADMIN else AccessLevel.REGISTERED_USER
+                            _uiState.update {
+                                it.copy(
+                                    status = SessionStatus.Active(
+                                        profile = profile,
+                                        accessLevel = accessLevel,
+                                        sessionId = expectedSession ?: profile.activeSessionId
+                                    )
+                                )
+                            }
+                        }
                     }
                 }
         }
