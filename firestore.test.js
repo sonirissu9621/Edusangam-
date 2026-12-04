@@ -1235,5 +1235,166 @@ test("12. Single Active Session: lazy migration, device takeover, Admin Force Lo
   );
 });
 
+test("13. PDF Highlights & Annotations: strict owner isolation, page-wise query, schema bounds & admin non-overwrite", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const studentADb = studentContext(STUDENT_A_UID, "studenta@example.com").firestore();
+  const studentBDb = studentContext(STUDENT_B_UID, "studentb@example.com").firestore();
+  const adminDb = adminContext().firestore();
+
+  const pdfId = "mat_uoa_ba_hist_01";
+  const annId = "ann_page0_line1";
+  const created = pastDate(5000);
+  const updated = pastDate(2000);
+
+  const validAnnotation = {
+    userId: STUDENT_A_UID,
+    pdfId,
+    pageNumber: 0,
+    color: "YELLOW",
+    left: 0.12,
+    top: 0.24,
+    right: 0.78,
+    bottom: 0.275,
+    selectedText: "Mughal administrative reforms under Akbar",
+    clientHash: "p0_120_240_780_275_YELLOW",
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  const studentAItems = studentADb
+    .collection("users")
+    .doc(STUDENT_A_UID)
+    .collection("pdf_annotations")
+    .doc(pdfId)
+    .collection("items");
+
+  // 1) Unauthenticated user CANNOT read or write annotations
+  await assertFails(
+    unauthDb
+      .collection("users")
+      .doc(STUDENT_A_UID)
+      .collection("pdf_annotations")
+      .doc(pdfId)
+      .collection("items")
+      .doc(annId)
+      .set(validAnnotation)
+  );
+  await assertFails(
+    unauthDb
+      .collection("users")
+      .doc(STUDENT_A_UID)
+      .collection("pdf_annotations")
+      .doc(pdfId)
+      .collection("items")
+      .get()
+  );
+
+  // 2) Student A CAN create, get, page-wise list, update, and delete own annotations
+  await assertSucceeds(studentAItems.doc(annId).set(validAnnotation));
+  await assertSucceeds(studentAItems.doc(annId).get());
+  await assertSucceeds(studentAItems.where("pageNumber", "==", 0).get());
+  await assertSucceeds(studentAItems.where("pageNumber", "in", [0, 1]).get());
+  await assertSucceeds(studentAItems.get());
+
+  // Partial update on mutable fields succeeds (preserving userId, pdfId, pageNumber, createdAt)
+  await assertSucceeds(
+    studentAItems.doc(annId).update({
+      color: "GREEN",
+      selectedText: "Updated note on Akbar's revenue system",
+      clientHash: "p0_120_240_780_275_GREEN",
+      updatedAt: updated,
+    })
+  );
+
+  // 3) Student B CANNOT read, list, create, update, or delete Student A's annotations
+  const studentBViewOfA = studentBDb
+    .collection("users")
+    .doc(STUDENT_A_UID)
+    .collection("pdf_annotations")
+    .doc(pdfId)
+    .collection("items");
+  await assertFails(studentBViewOfA.doc(annId).get());
+  await assertFails(studentBViewOfA.where("pageNumber", "==", 0).get());
+  await assertFails(studentBViewOfA.doc("ann_inject").set({ ...validAnnotation, userId: STUDENT_B_UID }));
+  await assertFails(studentBViewOfA.doc(annId).update({ color: "PINK", updatedAt: pastDate(1000) }));
+  await assertFails(studentBViewOfA.doc(annId).delete());
+
+  // 4) Super Admin CANNOT read, overwrite, or delete Student A's personal annotations!
+  const adminViewOfA = adminDb
+    .collection("users")
+    .doc(STUDENT_A_UID)
+    .collection("pdf_annotations")
+    .doc(pdfId)
+    .collection("items");
+  await assertFails(adminViewOfA.doc(annId).get());
+  await assertFails(adminViewOfA.where("pageNumber", "==", 0).get());
+  await assertFails(adminViewOfA.doc(annId).update({ color: "BLUE", updatedAt: pastDate(1000) }));
+  await assertFails(adminViewOfA.doc(annId).delete());
+
+  // Super Admin CAN still create and manage their OWN personal annotations under their own UID
+  await assertSucceeds(
+    adminDb
+      .collection("users")
+      .doc(ADMIN_UID)
+      .collection("pdf_annotations")
+      .doc(pdfId)
+      .collection("items")
+      .doc("ann_admin_own")
+      .set({
+        ...validAnnotation,
+        userId: ADMIN_UID,
+      })
+  );
+
+  // 5) Schema, coordinate bounds, color enum, immutability & shadow-field hardening
+  // Invalid color enum
+  await assertFails(
+    studentAItems.doc("ann_bad_color").set({
+      ...validAnnotation,
+      color: "PURPLE",
+    })
+  );
+  // Out-of-bounds / inverted coordinates (right <= left)
+  await assertFails(
+    studentAItems.doc("ann_bad_coords").set({
+      ...validAnnotation,
+      left: 0.7,
+      right: 0.5,
+    })
+  );
+  // Shadow field injection
+  await assertFails(
+    studentAItems.doc("ann_shadow").set({
+      ...validAnnotation,
+      isVerified: true,
+    })
+  );
+  // Immutable field tampering (createdAt / pageNumber / userId)
+  await assertFails(
+    studentAItems.doc(annId).update({
+      pageNumber: 2,
+      updatedAt: pastDate(800),
+    })
+  );
+  await assertFails(
+    studentAItems.doc(annId).update({
+      createdAt: pastDate(800),
+      updatedAt: pastDate(800),
+    })
+  );
+  // Future timestamp tampering
+  await assertFails(
+    studentAItems.doc("ann_future_ts").set({
+      ...validAnnotation,
+      createdAt: new Date(Date.now() + 60000),
+      updatedAt: new Date(Date.now() + 60000),
+    })
+  );
+
+  // 6) Student A CAN delete own annotation (Eraser / Clear All)
+  await assertSucceeds(studentAItems.doc(annId).delete());
+});
+
+
 
 

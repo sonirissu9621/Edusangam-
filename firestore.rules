@@ -475,6 +475,31 @@ service cloud.firestore {
         isOptionalTimestamp(data, 'readAt');
     }
 
+    function isValidPdfAnnotation(data) {
+      return data.keys().hasAll([
+          'userId', 'pdfId', 'pageNumber', 'color',
+          'left', 'top', 'right', 'bottom',
+          'clientHash', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'pdfId', 'pageNumber', 'color',
+          'left', 'top', 'right', 'bottom',
+          'selectedText', 'clientHash', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        isValidId(data.pdfId) &&
+        data.pageNumber is int && data.pageNumber >= 0 && data.pageNumber <= 10000 &&
+        data.color in ['YELLOW', 'GREEN', 'PINK', 'BLUE'] &&
+        data.left is number && data.left >= 0 && data.left < 1 &&
+        data.top is number && data.top >= 0 && data.top < 1 &&
+        data.right is number && data.right > data.left && data.right <= 1 &&
+        data.bottom is number && data.bottom > data.top && data.bottom <= 1 &&
+        isOptionalString(data, 'selectedText', 500) &&
+        data.clientHash is string && data.clientHash.size() >= 4 && data.clientHash.size() <= 128 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     // --- USERS, PURCHASES, FCM TOKENS & USER NOTIFICATIONS ---
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -582,6 +607,29 @@ service cloud.firestore {
             )
           );
         allow delete: if isAdmin() && isValidId(userId) && isValidId(notificationId);
+      }
+
+      // Per-user private PDF highlights & annotations — STRICT owner-only isolation!
+      // Admins and other users CANNOT read, overwrite, or delete another user's personal annotations.
+      match /pdf_annotations/{pdfId}/items/{annotationId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(pdfId) && isValidId(annotationId) && isOwner(userId);
+        allow list: if isSignedIn() && isValidId(userId) && isValidId(pdfId) && isOwner(userId);
+        allow create: if isSignedIn() && isValidId(userId) && isValidId(pdfId) && isValidId(annotationId) &&
+          isOwner(userId) &&
+          isValidPdfAnnotation(incoming()) &&
+          incoming().userId == request.auth.uid &&
+          incoming().pdfId == pdfId;
+        allow update: if isSignedIn() && isValidId(userId) && isValidId(pdfId) && isValidId(annotationId) &&
+          isOwner(userId) &&
+          isValidPdfAnnotation(incoming()) &&
+          incoming().userId == existing().userId &&
+          incoming().pdfId == existing().pdfId &&
+          incoming().pageNumber == existing().pageNumber &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'color', 'left', 'top', 'right', 'bottom', 'selectedText', 'clientHash', 'updatedAt'
+          ]);
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(pdfId) && isValidId(annotationId) && isOwner(userId);
       }
     }
 

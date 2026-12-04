@@ -219,6 +219,26 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["token", "deviceId", "platform", "updatedAt"]
+    },
+    "PdfAnnotation": {
+      "title": "PdfAnnotation",
+      "description": "Private per-user PDF text/line highlight metadata stored with normalized page coordinates under /users/{userId}/pdf_annotations/{pdfId}/items/{annotationId}.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "pdfId": { "type": "string" },
+        "pageNumber": { "type": "integer" },
+        "color": { "type": "string", "enum": ["YELLOW", "GREEN", "PINK", "BLUE"] },
+        "left": { "type": "number" },
+        "top": { "type": "number" },
+        "right": { "type": "number" },
+        "bottom": { "type": "number" },
+        "selectedText": { "type": "string" },
+        "clientHash": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "pdfId", "pageNumber", "color", "left", "top", "right", "bottom", "clientHash", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -226,6 +246,7 @@
     "/users/{userId}/purchases/{materialId}": { "schema": { "$ref": "#/entities/UserPurchase" }, "description": "Verified individual PDF purchases" },
     "/users/{userId}/fcm_tokens/{tokenId}": { "schema": { "$ref": "#/entities/FcmToken" }, "description": "Active FCM device tokens" },
     "/users/{userId}/notifications/{notificationId}": { "schema": { "$ref": "#/entities/UserNotification" }, "description": "Per-student notification inbox" },
+    "/users/{userId}/pdf_annotations/{pdfId}/items/{annotationId}": { "schema": { "$ref": "#/entities/PdfAnnotation" }, "description": "Private per-user PDF highlights synced across devices" },
     "/notifications/{notificationId}": { "schema": { "$ref": "#/entities/BroadcastNotification" }, "description": "Admin broadcast history" },
     "/support_chats/{studentUid}": { "schema": { "$ref": "#/entities/SupportChatThread" }, "description": "Live support chat threads" },
     "/support_chats/{studentUid}/messages/{messageId}": { "schema": { "$ref": "#/entities/ChatMessage" }, "description": "Real-time chat messages" },

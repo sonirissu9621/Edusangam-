@@ -70,6 +70,7 @@ import com.example.data.DeviceIdentity
 import com.example.data.DeviceSecurityManager
 import com.example.data.EduSangamRepository
 import com.example.data.NotificationChannelHelper
+import com.example.data.PdfAnnotationRepository
 import com.example.data.SessionPreferencesStore
 import com.example.model.AccessLevel
 import com.example.model.EduSangamConstants
@@ -94,6 +95,7 @@ import com.example.viewmodel.AdminViewModel
 import com.example.viewmodel.AppUpdateViewModel
 import com.example.viewmodel.CatalogViewModel
 import com.example.viewmodel.CommunicationViewModel
+import com.example.viewmodel.PdfAnnotationViewModel
 import com.example.viewmodel.SessionStatus
 import com.example.viewmodel.SessionViewModel
 import com.google.firebase.Firebase
@@ -619,6 +621,17 @@ private fun VerifiedMainAppNavigation(
         }
     )
 
+    val pdfAnnotationViewModel: PdfAnnotationViewModel = viewModel(
+        key = "pdf_annotations_$userId",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                PdfAnnotationViewModel(PdfAnnotationRepository(db), userId)
+            }
+        }
+    )
+
     val adminViewModel: AdminViewModel? = if (isSuperAdmin) {
         viewModel(
             key = "admin_$userId",
@@ -1135,13 +1148,34 @@ private fun VerifiedMainAppNavigation(
             ) { entry ->
                 val matId = entry.arguments?.getString("materialId").orEmpty()
                 val mat = materials.firstOrNull { it.id == matId }
+                val annotationUiState by pdfAnnotationViewModel.uiState.collectAsStateWithLifecycle()
                 SecurePdfReaderScreen(
                     material = mat,
                     readerState = readerState,
                     watermarkIdentity = "${profile.email} • ${deviceIdentity.shortFingerprint}",
                     onLoadPdf = { ctx, m -> catalogViewModel.openProtectedPdf(ctx, m) },
                     onClosePdf = { ctx -> catalogViewModel.closeProtectedPdf(ctx) },
-                    onBack = { navController.popBackStack() }
+                    onBack = { navController.popBackStack() },
+                    annotationUiState = annotationUiState,
+                    onBindAnnotationPage = { pdfId, page, count ->
+                        pdfAnnotationViewModel.bindPdfPage(pdfId, page, count)
+                    },
+                    onToggleAnnotationToolbar = { pdfAnnotationViewModel.toggleToolbarExpanded() },
+                    onSetAnnotationToolMode = { mode -> pdfAnnotationViewModel.setToolMode(mode) },
+                    onSelectHighlightColor = { color -> pdfAnnotationViewModel.selectColor(color) },
+                    onAddHighlight = { page, rect, text ->
+                        pdfAnnotationViewModel.addHighlight(page, rect, text)
+                    },
+                    onEraseHighlight = { ann -> pdfAnnotationViewModel.eraseHighlight(ann) },
+                    onUpdateHighlight = { ann, color, note ->
+                        pdfAnnotationViewModel.updateHighlightDetails(ann, color, note)
+                    },
+                    onUndoAnnotation = { pdfAnnotationViewModel.undo() },
+                    onRedoAnnotation = { pdfAnnotationViewModel.redo() },
+                    onClearAllAnnotations = { pdfAnnotationViewModel.clearAllAnnotationsForCurrentPdf() },
+                    onRetryAnnotationSync = { pdfAnnotationViewModel.retryPendingSync() },
+                    onDismissAnnotationNotice = { pdfAnnotationViewModel.clearUserNotice() },
+                    onFlushAnnotations = { pdfAnnotationViewModel.flushPendingChangesNow() }
                 )
             }
 

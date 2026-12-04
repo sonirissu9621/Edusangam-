@@ -7,7 +7,10 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import android.graphics.Point
 import android.graphics.pdf.PdfRenderer
+import android.graphics.pdf.models.selection.SelectionBoundary
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -17,6 +20,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -94,12 +102,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.example.data.PdfAnnotationGeometry
+import com.example.model.AnnotationToolMode
+import com.example.model.HighlightColor
+import com.example.model.NormalizedRect
+import com.example.model.PdfHighlightAnnotation
 import com.example.model.StudyMaterial
+import com.example.ui.components.ClearAllAnnotationsDialog
 import com.example.ui.components.EduTopAppBar
 import com.example.ui.components.EmptyAcademicState
+import com.example.ui.components.HighlightInspectorDialog
+import com.example.ui.components.PdfFloatingAnnotationToolbar
+import com.example.ui.components.PdfHighlightsCanvas
 import com.example.ui.theme.BlueBorderSoft
 import com.example.ui.theme.GoldLight
 import com.example.ui.theme.NavyDeep
@@ -107,13 +126,18 @@ import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RoyalBlueDeep
 import com.example.ui.theme.RoyalBluePrimary
 import com.example.ui.theme.SkyBlueLight
+import com.example.viewmodel.PdfAnnotationUiState
 import com.example.viewmodel.PdfReaderState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private enum class ReaderPaperTone(val label: String, val bgColor: Color, val pageTint: Int) {
     DAY("Day", Color(0xFFEEF4FC), AndroidColor.WHITE),
@@ -142,7 +166,21 @@ fun SecurePdfReaderScreen(
     watermarkIdentity: String,
     onLoadPdf: (Context, StudyMaterial) -> Unit,
     onClosePdf: (Context) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    annotationUiState: PdfAnnotationUiState? = null,
+    onBindAnnotationPage: (pdfId: String, pageNumber: Int, pageCount: Int) -> Unit = { _, _, _ -> },
+    onToggleAnnotationToolbar: () -> Unit = {},
+    onSetAnnotationToolMode: (AnnotationToolMode) -> Unit = {},
+    onSelectHighlightColor: (HighlightColor) -> Unit = {},
+    onAddHighlight: (pageNumber: Int, rect: NormalizedRect, selectedText: String) -> Unit = { _, _, _ -> },
+    onEraseHighlight: (PdfHighlightAnnotation) -> Unit = {},
+    onUpdateHighlight: (PdfHighlightAnnotation, HighlightColor, String) -> Unit = { _, _, _ -> },
+    onUndoAnnotation: () -> Unit = {},
+    onRedoAnnotation: () -> Unit = {},
+    onClearAllAnnotations: () -> Unit = {},
+    onRetryAnnotationSync: () -> Unit = {},
+    onDismissAnnotationNotice: () -> Unit = {},
+    onFlushAnnotations: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -157,11 +195,12 @@ fun SecurePdfReaderScreen(
     var isFullScreen by rememberSaveable { mutableStateOf(false) }
     var showFullScreenHud by remember { mutableStateOf(true) }
 
-    // Apply FLAG_SECURE while reader is active; restore previous orientation, system bars & purge cache on exit
+    // Apply FLAG_SECURE while reader is active; flush pending annotations, restore orientation & purge cache on exit
     DisposableEffect(activity, view) {
         val window = activity?.window
         window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         onDispose {
+            onFlushAnnotations()
             window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             if (window != null) {
                 WindowCompat.getInsetsController(window, view)
@@ -310,6 +349,7 @@ fun SecurePdfReaderScreen(
                 is PdfReaderState.Ready -> {
                     ProtectedPdfPageCanvas(
                         pdfFile = readerState.pdfFile,
+                        pdfId = material?.id.orEmpty(),
                         title = material?.title ?: "Protected PDF",
                         watermarkLine = watermarkIdentity,
                         paperTone = paperTone,
@@ -320,7 +360,20 @@ fun SecurePdfReaderScreen(
                         onToggleLandscape = toggleLandscape,
                         onToggleFullScreen = toggleFullScreen,
                         onCyclePaperTone = cyclePaperTone,
-                        onBack = onBack
+                        onBack = onBack,
+                        annotationUiState = annotationUiState,
+                        onBindAnnotationPage = onBindAnnotationPage,
+                        onToggleAnnotationToolbar = onToggleAnnotationToolbar,
+                        onSetAnnotationToolMode = onSetAnnotationToolMode,
+                        onSelectHighlightColor = onSelectHighlightColor,
+                        onAddHighlight = onAddHighlight,
+                        onEraseHighlight = onEraseHighlight,
+                        onUpdateHighlight = onUpdateHighlight,
+                        onUndoAnnotation = onUndoAnnotation,
+                        onRedoAnnotation = onRedoAnnotation,
+                        onClearAllAnnotations = onClearAllAnnotations,
+                        onRetryAnnotationSync = onRetryAnnotationSync,
+                        onDismissAnnotationNotice = onDismissAnnotationNotice
                     )
                 }
             }
@@ -331,6 +384,7 @@ fun SecurePdfReaderScreen(
 @Composable
 private fun ProtectedPdfPageCanvas(
     pdfFile: File,
+    pdfId: String = "",
     title: String = "",
     watermarkLine: String,
     paperTone: ReaderPaperTone,
@@ -341,20 +395,71 @@ private fun ProtectedPdfPageCanvas(
     onToggleLandscape: () -> Unit = {},
     onToggleFullScreen: () -> Unit = {},
     onCyclePaperTone: () -> Unit = {},
-    onBack: () -> Unit = {}
+    onBack: () -> Unit = {},
+    annotationUiState: PdfAnnotationUiState? = null,
+    onBindAnnotationPage: (pdfId: String, pageNumber: Int, pageCount: Int) -> Unit = { _, _, _ -> },
+    onToggleAnnotationToolbar: () -> Unit = {},
+    onSetAnnotationToolMode: (AnnotationToolMode) -> Unit = {},
+    onSelectHighlightColor: (HighlightColor) -> Unit = {},
+    onAddHighlight: (pageNumber: Int, rect: NormalizedRect, selectedText: String) -> Unit = { _, _, _ -> },
+    onEraseHighlight: (PdfHighlightAnnotation) -> Unit = {},
+    onUpdateHighlight: (PdfHighlightAnnotation, HighlightColor, String) -> Unit = { _, _, _ -> },
+    onUndoAnnotation: () -> Unit = {},
+    onRedoAnnotation: () -> Unit = {},
+    onClearAllAnnotations: () -> Unit = {},
+    onRetryAnnotationSync: () -> Unit = {},
+    onDismissAnnotationNotice: () -> Unit = {}
 ) {
     val configuration = LocalConfiguration.current
     val isCurrentlyLandscape = isLandscape || configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val coroutineScope = rememberCoroutineScope()
 
     var pageCount by rememberSaveable(pdfFile.absolutePath) { mutableIntStateOf(0) }
     var currentPage by rememberSaveable(pdfFile.absolutePath) { mutableIntStateOf(0) }
     var zoomScale by rememberSaveable(pdfFile.absolutePath) { mutableFloatStateOf(1f) }
     var panOffset by remember(pdfFile.absolutePath) { mutableStateOf(Offset.Zero) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    var pageBoxSize by remember { mutableStateOf(IntSize.Zero) }
     var renderedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var renderError by remember { mutableStateOf<String?>(null) }
+    var activePreviewRect by remember { mutableStateOf<NormalizedRect?>(null) }
+    var showClearAllDialog by remember { mutableStateOf(false) }
+    var inspectingAnnotation by remember { mutableStateOf<PdfHighlightAnnotation?>(null) }
     val dateStamp = remember { SimpleDateFormat("dd MMM yyyy HH:mm", Locale.getDefault()).format(Date()) }
     val textMeasurer = rememberTextMeasurer()
+
+    val annotationsEnabled = annotationUiState != null && pdfId.isNotBlank()
+    val activeToolMode = if (annotationsEnabled) annotationUiState!!.toolMode else AnnotationToolMode.READ
+    val selectedHighlightColor = annotationUiState?.selectedColor ?: HighlightColor.YELLOW
+    val pageAnnotations = if (annotationsEnabled) {
+        annotationUiState!!.annotationsByPage[currentPage].orEmpty()
+    } else {
+        emptyList()
+    }
+
+    val latestAnnotations by rememberUpdatedState(pageAnnotations)
+    val latestBitmap by rememberUpdatedState(renderedBitmap)
+    val latestPageBoxSize by rememberUpdatedState(pageBoxSize)
+    val latestCurrentPage by rememberUpdatedState(currentPage)
+    val latestToolMode by rememberUpdatedState(activeToolMode)
+    val latestIsFullScreen by rememberUpdatedState(isFullScreen)
+    val latestOnAddHighlight by rememberUpdatedState(onAddHighlight)
+    val latestOnEraseHighlight by rememberUpdatedState(onEraseHighlight)
+
+    // Bind page-wise Firestore annotation listener whenever PDF or currentPage changes
+    LaunchedEffect(pdfId, currentPage, pageCount, annotationsEnabled) {
+        if (annotationsEnabled && pdfId.isNotBlank()) {
+            onBindAnnotationPage(pdfId, currentPage, pageCount)
+        }
+    }
+
+    // Auto-dismiss brief annotation feedback pill
+    LaunchedEffect(annotationUiState?.userNotice) {
+        if (!annotationUiState?.userNotice.isNullOrBlank()) {
+            delay(2_200L)
+            onDismissAnnotationNotice()
+        }
+    }
 
     val renderWidthPx = if (isCurrentlyLandscape) 1920 else 1440
 
@@ -416,7 +521,7 @@ private fun ProtectedPdfPageCanvas(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Page viewport with pinch-zoom, smooth clamped panning, double-tap zoom & tap-to-toggle HUD
+            // Page viewport with pinch-zoom, smooth clamped panning, double-tap zoom & annotation overlay
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -425,26 +530,37 @@ private fun ProtectedPdfPageCanvas(
                         viewportSize = newSize
                         panOffset = clampPanOffset(panOffset, zoomScale)
                     }
-                    .pointerInput(isFullScreen) {
-                        detectTapGestures(
-                            onTap = {
-                                if (isFullScreen) onToggleFullScreenHud()
-                            },
-                            onDoubleTap = {
-                                val nextScale = if (zoomScale > 1.25f) 1f else 2.1f
+                    .pointerInput(activeToolMode) {
+                        if (activeToolMode == AnnotationToolMode.READ) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val nextScale = (zoomScale * zoom).coerceIn(1f, 3.5f)
                                 zoomScale = nextScale
-                                panOffset = if (nextScale <= 1.02f) Offset.Zero else clampPanOffset(panOffset, nextScale)
+                                panOffset = if (nextScale > 1.02f) {
+                                    clampPanOffset(panOffset + pan, nextScale)
+                                } else {
+                                    Offset.Zero
+                                }
                             }
-                        )
-                    }
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val nextScale = (zoomScale * zoom).coerceIn(1f, 3.5f)
-                            zoomScale = nextScale
-                            panOffset = if (nextScale > 1.02f) {
-                                clampPanOffset(panOffset + pan, nextScale)
-                            } else {
-                                Offset.Zero
+                        } else {
+                            // Keep 2-finger pinch-zoom & pan responsive even while Highlight/Eraser is active
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    if (pressedCount >= 2) {
+                                        val zoomChange = event.calculateZoom()
+                                        val panChange = event.calculatePan()
+                                        val nextScale = (zoomScale * zoomChange).coerceIn(1f, 3.5f)
+                                        zoomScale = nextScale
+                                        panOffset = if (nextScale > 1.02f) {
+                                            clampPanOffset(panOffset + panChange, nextScale)
+                                        } else {
+                                            Offset.Zero
+                                        }
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                } while (event.changes.any { it.pressed })
                             }
                         }
                     }
@@ -463,6 +579,155 @@ private fun ProtectedPdfPageCanvas(
                                 scaleY = zoomScale
                                 translationX = panOffset.x
                                 translationY = panOffset.y
+                            }
+                            .onSizeChanged { newSize -> pageBoxSize = newSize }
+                            .pointerInput(annotationsEnabled, activeToolMode) {
+                                if (activeToolMode == AnnotationToolMode.READ) {
+                                    detectTapGestures(
+                                        onTap = { tapPos ->
+                                            val bmp = latestBitmap
+                                            if (annotationsEnabled && bmp != null && !latestIsFullScreen) {
+                                                val bounds = PdfAnnotationGeometry.computeFittedPageBounds(
+                                                    containerWidth = latestPageBoxSize.width.toFloat(),
+                                                    containerHeight = latestPageBoxSize.height.toFloat(),
+                                                    bitmapWidth = bmp.width,
+                                                    bitmapHeight = bmp.height
+                                                )
+                                                val norm = PdfAnnotationGeometry.containerPointToNormalized(
+                                                    x = tapPos.x,
+                                                    y = tapPos.y,
+                                                    pageBounds = bounds
+                                                )
+                                                val hit = norm?.let { (nx, ny) ->
+                                                    PdfAnnotationGeometry.hitTestAnnotation(nx, ny, latestAnnotations)
+                                                }
+                                                if (hit != null) {
+                                                    inspectingAnnotation = hit
+                                                    return@detectTapGestures
+                                                }
+                                            }
+                                            if (latestIsFullScreen) onToggleFullScreenHud()
+                                        },
+                                        onDoubleTap = {
+                                            val nextScale = if (zoomScale > 1.25f) 1f else 2.1f
+                                            zoomScale = nextScale
+                                            panOffset = if (nextScale <= 1.02f) {
+                                                Offset.Zero
+                                            } else {
+                                                clampPanOffset(panOffset, nextScale)
+                                            }
+                                        }
+                                    )
+                                } else if (activeToolMode == AnnotationToolMode.HIGHLIGHT && annotationsEnabled) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        val start = down.position
+                                        var end = start
+                                        var canceledByMultiTouch = false
+                                        val bmp = latestBitmap
+                                        val bounds = if (bmp != null) {
+                                            PdfAnnotationGeometry.computeFittedPageBounds(
+                                                containerWidth = latestPageBoxSize.width.toFloat(),
+                                                containerHeight = latestPageBoxSize.height.toFloat(),
+                                                bitmapWidth = bmp.width,
+                                                bitmapHeight = bmp.height
+                                            )
+                                        } else null
+
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val pressed = event.changes.filter { it.pressed }
+                                            if (pressed.size >= 2) {
+                                                canceledByMultiTouch = true
+                                                activePreviewRect = null
+                                                break
+                                            }
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                            if (change == null || !change.pressed) {
+                                                if (change != null) end = change.position
+                                                break
+                                            }
+                                            end = change.position
+                                            if (bounds != null && bounds.isValid) {
+                                                activePreviewRect = PdfAnnotationGeometry.containerDragToNormalizedRect(
+                                                    startX = start.x,
+                                                    startY = start.y,
+                                                    endX = end.x,
+                                                    endY = end.y,
+                                                    pageBounds = bounds
+                                                )
+                                            }
+                                            change.consume()
+                                        }
+
+                                        if (!canceledByMultiTouch && bounds != null && bounds.isValid) {
+                                            val finalRect = PdfAnnotationGeometry.containerDragToNormalizedRect(
+                                                startX = start.x,
+                                                startY = start.y,
+                                                endX = end.x,
+                                                endY = end.y,
+                                                pageBounds = bounds
+                                            )
+                                            if (finalRect != null) {
+                                                val capturedPage = latestCurrentPage
+                                                coroutineScope.launch {
+                                                    val extracted = extractPdfSelectedTextBestEffort(
+                                                        pdfFile = pdfFile,
+                                                        pageIndex = capturedPage,
+                                                        rect = finalRect
+                                                    )
+                                                    latestOnAddHighlight(capturedPage, finalRect, extracted)
+                                                    activePreviewRect = null
+                                                }
+                                            } else {
+                                                activePreviewRect = null
+                                            }
+                                        } else {
+                                            activePreviewRect = null
+                                        }
+                                    }
+                                } else if (activeToolMode == AnnotationToolMode.ERASE && annotationsEnabled) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        val erasedThisGesture = hashSetOf<String>()
+
+                                        fun eraseAt(position: Offset) {
+                                            val bmp = latestBitmap ?: return
+                                            val bounds = PdfAnnotationGeometry.computeFittedPageBounds(
+                                                containerWidth = latestPageBoxSize.width.toFloat(),
+                                                containerHeight = latestPageBoxSize.height.toFloat(),
+                                                bitmapWidth = bmp.width,
+                                                bitmapHeight = bmp.height
+                                            )
+                                            val norm = PdfAnnotationGeometry.containerPointToNormalized(
+                                                x = position.x,
+                                                y = position.y,
+                                                pageBounds = bounds
+                                            ) ?: return
+                                            val hit = PdfAnnotationGeometry.hitTestAnnotation(
+                                                normalizedX = norm.first,
+                                                normalizedY = norm.second,
+                                                annotationsOnPage = latestAnnotations
+                                            )
+                                            if (hit != null && erasedThisGesture.add(hit.id)) {
+                                                latestOnEraseHighlight(hit)
+                                            }
+                                        }
+
+                                        eraseAt(down.position)
+                                        down.consume()
+
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val pressed = event.changes.filter { it.pressed }
+                                            if (pressed.size >= 2) break
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                            if (change == null || !change.pressed) break
+                                            eraseAt(change.position)
+                                            change.consume()
+                                        }
+                                    }
+                                }
                             },
                         contentAlignment = Alignment.Center
                     ) {
@@ -472,6 +737,19 @@ private fun ProtectedPdfPageCanvas(
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize()
                         )
+
+                        // Private per-user PDF highlights layer (pixel-locked to fitted page bounds)
+                        if (annotationsEnabled && renderedBitmap != null) {
+                            PdfHighlightsCanvas(
+                                annotations = pageAnnotations,
+                                bitmapWidth = renderedBitmap!!.width,
+                                bitmapHeight = renderedBitmap!!.height,
+                                previewRect = activePreviewRect,
+                                previewColor = selectedHighlightColor,
+                                isEraserActive = activeToolMode == AnnotationToolMode.ERASE,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
 
                         // Dynamic visible user-specific diagonal watermark overlay
                         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -763,7 +1041,126 @@ private fun ProtectedPdfPageCanvas(
                 }
             }
         }
+
+        // Compact Floating Annotation Toolbar (shown in normal mode or when full-screen HUD/toolbar is visible)
+        if (annotationsEnabled && annotationUiState != null &&
+            (!isFullScreen || showFullScreenHud || annotationUiState.toolbarExpanded)
+        ) {
+            PdfFloatingAnnotationToolbar(
+                uiState = annotationUiState,
+                isDarkSurface = isFullScreen || paperTone == ReaderPaperTone.NIGHT,
+                onToggleExpanded = onToggleAnnotationToolbar,
+                onSetToolMode = onSetAnnotationToolMode,
+                onSelectColor = onSelectHighlightColor,
+                onUndo = onUndoAnnotation,
+                onRedo = onRedoAnnotation,
+                onRequestClearAll = { showClearAllDialog = true },
+                onRetrySync = onRetryAnnotationSync,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(
+                        top = if (isFullScreen) 64.dp else 10.dp,
+                        end = 10.dp
+                    )
+            )
+        }
+
+        // Subtle auto-dismissing feedback toast for annotation actions
+        val notice = annotationUiState?.userNotice
+        AnimatedVisibility(
+            visible = annotationsEnabled && !notice.isNullOrBlank(),
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = if (isFullScreen) 96.dp else 112.dp, start = 20.dp, end = 20.dp)
+        ) {
+            Surface(
+                color = NavyDeep.copy(alpha = 0.90f),
+                shape = RoundedCornerShape(18.dp),
+                shadowElevation = 4.dp
+            ) {
+                Text(
+                    text = notice.orEmpty(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = PureWhite,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                )
+            }
+        }
+
+        if (showClearAllDialog) {
+            ClearAllAnnotationsDialog(
+                pdfTitle = title,
+                onConfirm = {
+                    showClearAllDialog = false
+                    onClearAllAnnotations()
+                },
+                onDismiss = { showClearAllDialog = false }
+            )
+        }
+
+        inspectingAnnotation?.let { selected ->
+            HighlightInspectorDialog(
+                annotation = selected,
+                onSave = { newColor, newNote ->
+                    onUpdateHighlight(selected, newColor, newNote)
+                    inspectingAnnotation = null
+                },
+                onDelete = {
+                    onEraseHighlight(selected)
+                    inspectingAnnotation = null
+                },
+                onDismiss = { inspectingAnnotation = null }
+            )
+        }
     }
+}
+
+/**
+ * Best-effort extraction of underlying PDF text inside the highlighted normalized rectangle.
+ * Uses Android 15+ (`API 35+`) `PdfRenderer.Page.selectContent` when available; safely returns ""
+ * on Android 7–14 or scanned image PDFs without ever blocking or throwing.
+ */
+private suspend fun extractPdfSelectedTextBestEffort(
+    pdfFile: File,
+    pageIndex: Int,
+    rect: NormalizedRect
+): String {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+        return ""
+    }
+    return withTimeoutOrNull(180L) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                    PdfRenderer(pfd).use { renderer ->
+                        if (pageIndex !in 0 until renderer.pageCount) return@runCatching ""
+                        renderer.openPage(pageIndex).use { page ->
+                            val startPt = Point(
+                                (rect.left * page.width).roundToInt().coerceIn(0, page.width),
+                                (rect.top * page.height).roundToInt().coerceIn(0, page.height)
+                            )
+                            val endPt = Point(
+                                (rect.right * page.width).roundToInt().coerceIn(0, page.width),
+                                (rect.bottom * page.height).roundToInt().coerceIn(0, page.height)
+                            )
+                            val selection = page.selectContent(
+                                SelectionBoundary(startPt),
+                                SelectionBoundary(endPt)
+                            )
+                            selection?.selectedTextContents
+                                ?.joinToString(" ") { it.text.trim() }
+                                ?.replace(Regex("\\s+"), " ")
+                                ?.trim()
+                                ?.take(500)
+                                .orEmpty()
+                        }
+                    }
+                }
+            }.getOrDefault("")
+        }
+    }.orEmpty()
 }
 
 /**
