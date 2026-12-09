@@ -219,13 +219,60 @@ class PdfVaultRestUploader(
     }
 
     /**
+     * Streams a Free Study Material Library PDF binary directly to Cloudflare R2 (`env.PDF_BUCKET`)
+     * via the existing Admin-authenticated Worker endpoint (`POST /api/pdfs/upload?materialId=...`).
+     * Metadata is persisted separately to `free_library_materials/{materialId}` by FreeLibraryRepository
+     * (never touches `study_materials` or `purchases`).
+     */
+    suspend fun uploadFreeLibraryPdfBinaryToR2(
+        workerBaseUrl: String,
+        materialId: String,
+        pdfFile: File,
+        onProgress: (completed: Int, total: Int, status: String) -> Unit
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val cleanWorkerUrl = workerBaseUrl.trim().trimEnd('/')
+        if (!cleanWorkerUrl.startsWith("https://")) {
+            return@withContext Result.failure(
+                IllegalStateException("Cloudflare R2 backend URL is not configured.")
+            )
+        }
+        if (!DOC_ID_REGEX.matches(materialId)) {
+            return@withContext Result.failure(IllegalArgumentException("Invalid material identifier."))
+        }
+        if (!pdfFile.exists() || pdfFile.length() <= 0L) {
+            return@withContext Result.failure(IllegalStateException("Selected PDF file is unavailable."))
+        }
+        try {
+            onProgress(5, 100, "Authorizing secure R2 upload…")
+            val idToken = fetchFreshIdToken(forceRefresh = false)
+            val (r2StoragePath, _) = uploadRawPdfToR2WithRetry(
+                cleanWorkerUrl = cleanWorkerUrl,
+                materialId = materialId,
+                pdfFile = pdfFile,
+                initialToken = idToken,
+                onPercent = { pct ->
+                    val scaled = (5 + (pct * 85) / 100).coerceIn(5, 90)
+                    onProgress(scaled, 100, "Uploading Free Library PDF to R2… $pct%")
+                }
+            )
+            Result.success(r2StoragePath)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
      * Downloads an authorized PDF binary directly from Cloudflare R2 via the Worker's zero-trust
-     * entitlement endpoint (`GET /api/pdfs/download?materialId=...`) into an app-private cache file.
+     * entitlement endpoint (`GET /api/pdfs/download?materialId=...[&source=free_library]`) into an
+     * app-private cache file.
      */
     suspend fun downloadAuthorizedPdfFromR2(
         workerBaseUrl: String,
         materialId: String,
-        outputFile: File
+        outputFile: File,
+        source: String? = null
     ): Result<File> = withContext(Dispatchers.IO) {
         val cleanWorkerUrl = workerBaseUrl.trim().trimEnd('/')
         if (!cleanWorkerUrl.startsWith("https://")) {
@@ -238,7 +285,12 @@ class PdfVaultRestUploader(
         }
 
         val encodedId = URLEncoder.encode(materialId, "UTF-8")
-        val downloadUrl = "$cleanWorkerUrl/api/pdfs/download?materialId=$encodedId"
+        val cleanSource = source?.trim()?.takeIf { it.isNotEmpty() }
+        val downloadUrl = if (cleanSource != null) {
+            "$cleanWorkerUrl/api/pdfs/download?materialId=$encodedId&source=${URLEncoder.encode(cleanSource, "UTF-8")}"
+        } else {
+            "$cleanWorkerUrl/api/pdfs/download?materialId=$encodedId"
+        }
 
         try {
             var currentToken = fetchFreshIdToken(forceRefresh = false)

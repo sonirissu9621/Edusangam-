@@ -1713,13 +1713,20 @@ export function createWorkerHandler({
     });
   }
 
+  function isBaStudentProgrammePref(programmePref) {
+    const normalized = String(programmePref || "").trim().toLowerCase();
+    if (!normalized) return false;
+    if (/(b\.?\s?sc|science)/i.test(normalized)) return false;
+    return /(bachelor of arts|\(ba\)|^ba$|^ba[^a-z]|[^a-z]ba$|[^a-z]ba[^a-z]|b\.a\.?)/i.test(normalized);
+  }
+
   /**
-   * GET /api/pdfs/download?materialId=<id>
+   * GET /api/pdfs/download?materialId=<id>[&source=free_library]
    * Zero-trust entitlement-gated PDF streaming from Cloudflare R2 (`env.PDF_BUCKET`).
-   * Grants access ONLY to:
-   *  - Authorized Super Admin, OR
-   *  - Published FREE material (isFree === true && priceInr === 0), OR
-   *  - Active student holding a verified SUCCESS purchase document for this materialId.
+   * - Default (`study_materials`): Grants access ONLY to Super Admin, published FREE PYQ,
+   *   or active student holding a verified SUCCESS purchase document for this materialId.
+   * - `source=free_library` (`free_library_materials`): Grants access ONLY to Super Admin
+   *   or active BA students for enabled Free Study Material Library PDFs (ZERO purchase check).
    */
   async function handleAuthorizedPdfDownload(request, env) {
     const firestore = getFirestore(env);
@@ -1744,36 +1751,62 @@ export function createWorkerHandler({
     const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
     checkRateLimit(`pdf_download:${verifiedToken.uid}:${clientIp}`, 40, nowMsImpl());
 
-    const materialDoc = await firestore.getDocument(`study_materials/${resolved.materialId}`);
-    if (!materialDoc?.exists || !materialDoc.data) {
-      return jsonResponse(request, env, 404, {
-        error: "MATERIAL_NOT_FOUND",
-        message: "Requested study material could not be found.",
-      });
-    }
-
+    const source = String(url.searchParams.get("source") || "").trim().toLowerCase();
     const isAdmin = await isAuthorizedAdminCaller(verifiedToken, userData, firestore);
-    if (!isAdmin) {
-      const mat = materialDoc.data;
-      if (mat.published !== true) {
-        return jsonResponse(request, env, 403, {
-          error: "ACCESS_DENIED",
-          message: "This study material is not published.",
+
+    if (source === "free_library") {
+      const freeDoc = await firestore.getDocument(`free_library_materials/${resolved.materialId}`);
+      if (!freeDoc?.exists || !freeDoc.data) {
+        return jsonResponse(request, env, 404, {
+          error: "MATERIAL_NOT_FOUND",
+          message: "Requested free study material could not be found.",
         });
       }
-      const isFreeMaterial = mat.isFree === true && Number(mat.priceInr) === 0;
-      if (!isFreeMaterial) {
-        const purchaseDoc = await firestore.getDocument(
-          `users/${verifiedToken.uid}/purchases/${resolved.materialId}`
-        );
-        const isUnlocked =
-          Boolean(purchaseDoc?.exists) &&
-          String(purchaseDoc?.data?.paymentStatus || "").toUpperCase() === "SUCCESS";
-        if (!isUnlocked) {
+      if (!isAdmin) {
+        if (!isBaStudentProgrammePref(userData?.programmePref)) {
           return jsonResponse(request, env, 403, {
-            error: "PURCHASE_REQUIRED",
-            message: "Access denied. Verified purchase is required to open this protected PDF.",
+            error: "BA_ONLY_LIBRARY",
+            message: "Free Study Material Library is available exclusively to BA students.",
           });
+        }
+        if (freeDoc.data.enabled !== true) {
+          return jsonResponse(request, env, 403, {
+            error: "ACCESS_DENIED",
+            message: "This free study material is currently unavailable.",
+          });
+        }
+      }
+    } else {
+      const materialDoc = await firestore.getDocument(`study_materials/${resolved.materialId}`);
+      if (!materialDoc?.exists || !materialDoc.data) {
+        return jsonResponse(request, env, 404, {
+          error: "MATERIAL_NOT_FOUND",
+          message: "Requested study material could not be found.",
+        });
+      }
+
+      if (!isAdmin) {
+        const mat = materialDoc.data;
+        if (mat.published !== true) {
+          return jsonResponse(request, env, 403, {
+            error: "ACCESS_DENIED",
+            message: "This study material is not published.",
+          });
+        }
+        const isFreeMaterial = mat.isFree === true && Number(mat.priceInr) === 0;
+        if (!isFreeMaterial) {
+          const purchaseDoc = await firestore.getDocument(
+            `users/${verifiedToken.uid}/purchases/${resolved.materialId}`
+          );
+          const isUnlocked =
+            Boolean(purchaseDoc?.exists) &&
+            String(purchaseDoc?.data?.paymentStatus || "").toUpperCase() === "SUCCESS";
+          if (!isUnlocked) {
+            return jsonResponse(request, env, 403, {
+              error: "PURCHASE_REQUIRED",
+              message: "Access denied. Verified purchase is required to open this protected PDF.",
+            });
+          }
         }
       }
     }
@@ -1793,6 +1826,9 @@ export function createWorkerHandler({
       "Referrer-Policy": "no-referrer",
       "X-EduSangam-Material-Id": resolved.materialId,
     });
+    if (source === "free_library") {
+      headers.set("X-EduSangam-Library-Source", "free_library");
+    }
     if (Number.isFinite(Number(r2Object.size)) && Number(r2Object.size) > 0) {
       headers.set("Content-Length", String(r2Object.size));
     }

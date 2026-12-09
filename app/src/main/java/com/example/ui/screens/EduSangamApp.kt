@@ -69,11 +69,13 @@ import com.example.data.CommunicationRepository
 import com.example.data.DeviceIdentity
 import com.example.data.DeviceSecurityManager
 import com.example.data.EduSangamRepository
+import com.example.data.FreeLibraryRepository
 import com.example.data.NotificationChannelHelper
 import com.example.data.PdfAnnotationRepository
 import com.example.data.SessionPreferencesStore
 import com.example.model.AccessLevel
 import com.example.model.EduSangamConstants
+import com.example.model.FreeLibraryAccessPolicy
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.payment.CashfreePaymentBridge
@@ -95,6 +97,7 @@ import com.example.viewmodel.AdminViewModel
 import com.example.viewmodel.AppUpdateViewModel
 import com.example.viewmodel.CatalogViewModel
 import com.example.viewmodel.CommunicationViewModel
+import com.example.viewmodel.FreeLibraryViewModel
 import com.example.viewmodel.PdfAnnotationViewModel
 import com.example.viewmodel.SessionStatus
 import com.example.viewmodel.SessionViewModel
@@ -632,6 +635,26 @@ private fun VerifiedMainAppNavigation(
         }
     )
 
+    val isBaFreeLibraryEligible = remember(profile.programmePref, profile.accountStatus, accessLevel) {
+        FreeLibraryAccessPolicy.isEligibleForFreeLibrary(profile, accessLevel)
+    }
+
+    val freeLibraryViewModel: FreeLibraryViewModel = viewModel(
+        key = "free_library_${userId}_${isSuperAdmin}_$isBaFreeLibraryEligible",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                FreeLibraryViewModel(
+                    repository = FreeLibraryRepository(db = db, databaseId = databaseId),
+                    forAdmin = isSuperAdmin,
+                    canReadFreeLibrary = isSuperAdmin || isBaFreeLibraryEligible
+                )
+            }
+        }
+    )
+
     val adminViewModel: AdminViewModel? = if (isSuperAdmin) {
         viewModel(
             key = "admin_$userId",
@@ -683,6 +706,12 @@ private fun VerifiedMainAppNavigation(
     val myNotificationsState by commViewModel.myNotifications.collectAsStateWithLifecycle()
     val ownChatMessagesState by commViewModel.ownChatMessages.collectAsStateWithLifecycle()
     val commFeedback by commViewModel.feedback.collectAsStateWithLifecycle()
+
+    val freeLibSemestersState by freeLibraryViewModel.semesters.collectAsStateWithLifecycle()
+    val freeLibSubjectsState by freeLibraryViewModel.subjects.collectAsStateWithLifecycle()
+    val freeLibMaterialsState by freeLibraryViewModel.materials.collectAsStateWithLifecycle()
+    val freeLibActionState by freeLibraryViewModel.actionState.collectAsStateWithLifecycle()
+    val freeLibReaderState by freeLibraryViewModel.readerState.collectAsStateWithLifecycle()
 
     // Show newly arrived unread notifications in the Android notification bar immediately when app is open
     // (initial snapshot seeds seen IDs so old notifications are never re-alerted; notificationKey deduplicates with FCM)
@@ -758,6 +787,11 @@ private fun VerifiedMainAppNavigation(
     val purchases = (purchasesState as? UiState.Success)?.data.orEmpty()
     val transactions = (transactionsState as? UiState.Success)?.data.orEmpty()
     val ownedMaterialIds = remember(purchases) { purchases.map { it.effectivePdfId }.toSet() }
+    val freeLibSemesters = (freeLibSemestersState as? UiState.Success)?.data.orEmpty()
+    val freeLibSubjects = (freeLibSubjectsState as? UiState.Success)?.data.orEmpty()
+    val freeLibMaterials = (freeLibMaterialsState as? UiState.Success)?.data.orEmpty()
+    val enabledFreeLibSubjectCount = remember(freeLibSubjects) { freeLibSubjects.count { it.enabled } }
+    val enabledFreeLibMaterialCount = remember(freeLibMaterials) { freeLibMaterials.count { it.enabled } }
 
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -809,12 +843,14 @@ private fun VerifiedMainAppNavigation(
 
     val showChromeNav = currentRoute != null &&
         !currentRoute.startsWith("pdf_reader/") &&
+        !currentRoute.startsWith("free_library_pdf_reader/") &&
         currentRoute != Routes.LIVE_CHAT &&
         !currentRoute.startsWith("admin_chat_thread/")
 
     // Floating Live Chat Support button visible across Student screens
     val showStudentChatFab = currentRoute != null &&
         !currentRoute.startsWith("pdf_reader/") &&
+        !currentRoute.startsWith("free_library_pdf_reader/") &&
         !currentRoute.startsWith("super_admin") &&
         !currentRoute.startsWith("admin_") &&
         currentRoute != Routes.LIVE_CHAT
@@ -899,6 +935,10 @@ private fun VerifiedMainAppNavigation(
                     onOpenBaProgramme = { navController.navigate(Routes.PROGRAMME_BA) },
                     onOpenBscProgramme = { navController.navigate(Routes.PROGRAMME_BSC) },
                     onOpenFreePyqs = { navController.navigate(Routes.FREE_PYQS) },
+                    showBaFreeLibrary = isBaFreeLibraryEligible,
+                    freeLibrarySubjectCount = enabledFreeLibSubjectCount,
+                    freeLibraryMaterialCount = enabledFreeLibMaterialCount,
+                    onOpenBaFreeLibrary = { navController.navigate(Routes.FREE_STUDY_LIBRARY) },
                     onOpenMyLibrary = { navController.navigate(Routes.MY_LIBRARY) },
                     onOpenComingSoon = { navController.navigate(Routes.COMING_SOON) },
                     onOpenAbout = { navController.navigate(Routes.ABOUT) },
@@ -937,6 +977,10 @@ private fun VerifiedMainAppNavigation(
                     accessLevel = accessLevel,
                     onSelectYear = { yr -> openYearOrSingleTerm(EduSangamConstants.PROG_BA_ID, yr.id) },
                     onViewAllYears = { navController.navigate(Routes.academicYears(EduSangamConstants.PROG_BA_ID)) },
+                    showBaFreeLibrary = isBaFreeLibraryEligible,
+                    freeLibrarySubjectCount = enabledFreeLibSubjectCount,
+                    freeLibraryMaterialCount = enabledFreeLibMaterialCount,
+                    onOpenBaFreeLibrary = { navController.navigate(Routes.FREE_STUDY_LIBRARY) },
                     onSignIn = {},
                     onOpenAdmin = { navController.navigate(Routes.SUPER_ADMIN_DASHBOARD) },
                     onBack = { navController.popBackStack() }
@@ -1179,6 +1223,81 @@ private fun VerifiedMainAppNavigation(
                 )
             }
 
+            // 15B. BA-Only Free Study Material Library (Subject Directory)
+            composable(Routes.FREE_STUDY_LIBRARY) {
+                FreeStudyMaterialLibraryScreen(
+                    isBaEligible = isBaFreeLibraryEligible,
+                    isSuperAdmin = isSuperAdmin,
+                    semestersState = freeLibSemestersState,
+                    subjectsState = freeLibSubjectsState,
+                    materialsState = freeLibMaterialsState,
+                    onOpenSubject = { subj -> navController.navigate(Routes.freeLibrarySubject(subj.id)) },
+                    onOpenAdminManager = if (isSuperAdmin) {
+                        { navController.navigate(Routes.SUPER_ADMIN_DASHBOARD) }
+                    } else null,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 15C. BA-Only Free Study Material Library (Subject PDFs by Semester)
+            composable(
+                route = Routes.FREE_LIBRARY_SUBJECT,
+                arguments = listOf(navArgument("subjectId") { type = NavType.StringType })
+            ) { entry ->
+                val subjId = entry.arguments?.getString("subjectId").orEmpty()
+                val subject = freeLibSubjects.firstOrNull { it.id == subjId }
+                FreeLibrarySubjectMaterialsScreen(
+                    isBaEligible = isBaFreeLibraryEligible,
+                    subject = subject,
+                    semesters = freeLibSemesters,
+                    materials = freeLibMaterials,
+                    onReadFreePdf = { mat -> navController.navigate(Routes.freeLibraryPdfReader(mat.id)) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 15D. BA-Only Free Study Material In-App Secure PDF Reader (Zero Payment / Zero Purchase Record)
+            composable(
+                route = Routes.FREE_LIBRARY_PDF_READER,
+                arguments = listOf(navArgument("materialId") { type = NavType.StringType })
+            ) { entry ->
+                val matId = entry.arguments?.getString("materialId").orEmpty()
+                val freeMat = freeLibMaterials.firstOrNull { it.id == matId }
+                val annotationUiState by pdfAnnotationViewModel.uiState.collectAsStateWithLifecycle()
+                SecurePdfReaderScreen(
+                    material = freeMat?.toReaderStudyMaterial(),
+                    readerState = freeLibReaderState,
+                    watermarkIdentity = "${profile.email} • ${deviceIdentity.shortFingerprint}",
+                    onLoadPdf = { ctx, _ ->
+                        if (freeMat != null) {
+                            freeLibraryViewModel.openFreeLibraryPdf(ctx, freeMat)
+                        }
+                    },
+                    onClosePdf = { ctx -> freeLibraryViewModel.closeFreeLibraryPdf(ctx) },
+                    onBack = { navController.popBackStack() },
+                    annotationUiState = annotationUiState,
+                    onBindAnnotationPage = { pdfId, page, count ->
+                        pdfAnnotationViewModel.bindPdfPage(pdfId, page, count)
+                    },
+                    onToggleAnnotationToolbar = { pdfAnnotationViewModel.toggleToolbarExpanded() },
+                    onSetAnnotationToolMode = { mode -> pdfAnnotationViewModel.setToolMode(mode) },
+                    onSelectHighlightColor = { color -> pdfAnnotationViewModel.selectColor(color) },
+                    onAddHighlight = { page, rect, text ->
+                        pdfAnnotationViewModel.addHighlight(page, rect, text)
+                    },
+                    onEraseHighlight = { ann -> pdfAnnotationViewModel.eraseHighlight(ann) },
+                    onUpdateHighlight = { ann, color, note ->
+                        pdfAnnotationViewModel.updateHighlightDetails(ann, color, note)
+                    },
+                    onUndoAnnotation = { pdfAnnotationViewModel.undo() },
+                    onRedoAnnotation = { pdfAnnotationViewModel.redo() },
+                    onClearAllAnnotations = { pdfAnnotationViewModel.clearAllAnnotationsForCurrentPdf() },
+                    onRetryAnnotationSync = { pdfAnnotationViewModel.retryPendingSync() },
+                    onDismissAnnotationNotice = { pdfAnnotationViewModel.clearUserNotice() },
+                    onFlushAnnotations = { pdfAnnotationViewModel.flushPendingChangesNow() }
+                )
+            }
+
             // 16. My Library
             composable(Routes.MY_LIBRARY) {
                 MyLibraryScreen(
@@ -1308,6 +1427,14 @@ private fun VerifiedMainAppNavigation(
                         },
                         onOpenBroadcastNotifications = { navController.navigate(Routes.ADMIN_BROADCAST_NOTIFICATIONS) },
                         onPreviewPdfInReader = { matId -> navController.navigate(Routes.pdfReader(matId)) },
+                        freeLibrarySemesters = freeLibSemesters,
+                        freeLibrarySubjects = freeLibSubjects,
+                        freeLibraryMaterials = freeLibMaterials,
+                        freeLibraryActionState = freeLibActionState,
+                        freeLibraryViewModel = freeLibraryViewModel,
+                        onPreviewFreeLibraryPdfInReader = { matId ->
+                            navController.navigate(Routes.freeLibraryPdfReader(matId))
+                        },
                         onBack = { navController.popBackStack() }
                     )
                 } else {

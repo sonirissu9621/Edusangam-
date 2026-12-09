@@ -1395,6 +1395,183 @@ test("13. PDF Highlights & Annotations: strict owner isolation, page-wise query,
   await assertSucceeds(studentAItems.doc(annId).delete());
 });
 
+test("14. BA Free Study Material Library: BA-only read access, disabled hiding, B.Sc. lockout, and Admin-only CRUD", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const baStudentDb = studentContext(STUDENT_A_UID, "bastudent@example.com").firestore();
+  const bscStudentDb = studentContext(STUDENT_B_UID, "bscstudent@example.com").firestore();
+  const adminDb = adminContext().firestore();
+
+  const created = pastDate(5000);
+  const updated = pastDate(2000);
+
+  // Seed active BA student profile & active B.Sc. student profile
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(STUDENT_A_UID).set({
+      userId: STUDENT_A_UID,
+      email: "bastudent@example.com",
+      fullName: "Ananya BA Student",
+      programmePref: "Bachelor of Arts (BA)",
+      role: "student",
+      accountStatus: "active",
+      registeredDeviceId: "dev_ba_01",
+      registeredDeviceName: "Pixel 8",
+      activeSessionId: "sess_ba_01",
+      deviceResetCount: 0,
+      createdAt: created,
+      updatedAt: created,
+    });
+    await db.collection("users").doc(STUDENT_B_UID).set({
+      userId: STUDENT_B_UID,
+      email: "bscstudent@example.com",
+      fullName: "Rohan BSc Student",
+      programmePref: "Bachelor of Science (B.Sc.)",
+      role: "student",
+      accountStatus: "active",
+      registeredDeviceId: "dev_bsc_01",
+      registeredDeviceName: "Samsung S24",
+      activeSessionId: "sess_bsc_01",
+      deviceResetCount: 0,
+      createdAt: created,
+      updatedAt: created,
+    });
+  });
+
+  const validSem1 = {
+    name: "Semester 1",
+    semesterNumber: 1,
+    sortOrder: 1,
+    enabled: true,
+    createdAt: created,
+    updatedAt: created,
+  };
+  const disabledSem = {
+    name: "Semester 6",
+    semesterNumber: 6,
+    sortOrder: 6,
+    enabled: false,
+    createdAt: created,
+    updatedAt: created,
+  };
+  const validSubject = {
+    name: "Indian Economy",
+    subtitle: "Study material • PDF / Online",
+    description: "Core BA Indian Economy notes",
+    medium: "English Medium",
+    sortOrder: 1,
+    enabled: true,
+    createdAt: created,
+    updatedAt: created,
+  };
+  const disabledSubject = {
+    name: "Hidden Subject",
+    subtitle: "Study material • PDF / Online",
+    medium: "English Medium",
+    sortOrder: 99,
+    enabled: false,
+    createdAt: created,
+    updatedAt: created,
+  };
+  const validMaterial = {
+    subjectId: "fl_subj_indian_economy",
+    semesterId: "fl_sem_1",
+    subjectName: "Indian Economy",
+    semesterName: "Semester 1",
+    title: "Unit 1 – Structure of Indian Economy",
+    description: "Complete free revision notes for BA Semester 1",
+    storagePath: "r2://edusangam-pdfs/pdfs/fl_mat_econ_u1.pdf",
+    fileSizeBytes: 245000,
+    pageCount: 18,
+    sha256Checksum: "abcdef0123456789abcdef0123456789",
+    enabled: true,
+    uploadedBy: ADMIN_UID,
+    createdAt: created,
+    updatedAt: created,
+  };
+  const disabledMaterial = {
+    ...validMaterial,
+    title: "Draft Unit 2 – Disabled",
+    storagePath: "r2://edusangam-pdfs/pdfs/fl_mat_econ_u2.pdf",
+    enabled: false,
+  };
+
+  // 1) Students (BA or B.Sc.) and unauthenticated users CANNOT create semesters, subjects, or materials
+  await assertFails(unauthDb.collection("free_library_semesters").doc("fl_sem_1").set(validSem1));
+  await assertFails(baStudentDb.collection("free_library_semesters").doc("fl_sem_1").set(validSem1));
+  await assertFails(baStudentDb.collection("free_library_subjects").doc("fl_subj_indian_economy").set(validSubject));
+  await assertFails(bscStudentDb.collection("free_library_materials").doc("fl_mat_econ_u1").set(validMaterial));
+
+  // 2) Admin cannot create material with dangling subjectId/semesterId (referential integrity!)
+  await assertFails(
+    adminDb.collection("free_library_materials").doc("fl_mat_orphan").set(validMaterial)
+  );
+
+  // 3) Admin CAN create semesters, subjects, and linked materials
+  await assertSucceeds(adminDb.collection("free_library_semesters").doc("fl_sem_1").set(validSem1));
+  await assertSucceeds(adminDb.collection("free_library_semesters").doc("fl_sem_6").set(disabledSem));
+  await assertSucceeds(adminDb.collection("free_library_subjects").doc("fl_subj_indian_economy").set(validSubject));
+  await assertSucceeds(adminDb.collection("free_library_subjects").doc("fl_subj_hidden").set(disabledSubject));
+  await assertSucceeds(adminDb.collection("free_library_materials").doc("fl_mat_econ_u1").set(validMaterial));
+  await assertSucceeds(adminDb.collection("free_library_materials").doc("fl_mat_econ_u2").set(disabledMaterial));
+
+  // 4) BA student CAN read enabled items with aligned .where("enabled", "==", true) queries
+  await assertSucceeds(baStudentDb.collection("free_library_semesters").doc("fl_sem_1").get());
+  await assertSucceeds(baStudentDb.collection("free_library_semesters").where("enabled", "==", true).get());
+  await assertSucceeds(baStudentDb.collection("free_library_subjects").doc("fl_subj_indian_economy").get());
+  await assertSucceeds(baStudentDb.collection("free_library_subjects").where("enabled", "==", true).get());
+  await assertSucceeds(baStudentDb.collection("free_library_materials").doc("fl_mat_econ_u1").get());
+  await assertSucceeds(baStudentDb.collection("free_library_materials").where("enabled", "==", true).get());
+
+  // 5) BA student CANNOT read disabled items or run unfiltered list queries
+  await assertFails(baStudentDb.collection("free_library_semesters").doc("fl_sem_6").get());
+  await assertFails(baStudentDb.collection("free_library_subjects").doc("fl_subj_hidden").get());
+  await assertFails(baStudentDb.collection("free_library_materials").doc("fl_mat_econ_u2").get());
+  await assertFails(baStudentDb.collection("free_library_materials").get());
+
+  // 6) B.Sc. student is STRICTLY BLOCKED even from enabled BA free library items!
+  await assertFails(bscStudentDb.collection("free_library_semesters").doc("fl_sem_1").get());
+  await assertFails(bscStudentDb.collection("free_library_semesters").where("enabled", "==", true).get());
+  await assertFails(bscStudentDb.collection("free_library_subjects").doc("fl_subj_indian_economy").get());
+  await assertFails(bscStudentDb.collection("free_library_subjects").where("enabled", "==", true).get());
+  await assertFails(bscStudentDb.collection("free_library_materials").doc("fl_mat_econ_u1").get());
+  await assertFails(bscStudentDb.collection("free_library_materials").where("enabled", "==", true).get());
+
+  // 7) Unauthenticated user is strictly blocked
+  await assertFails(unauthDb.collection("free_library_subjects").where("enabled", "==", true).get());
+  await assertFails(unauthDb.collection("free_library_materials").doc("fl_mat_econ_u1").get());
+
+  // 8) Admin CAN read all (including disabled), update title/enabled, and delete; immutability & shadow-field checks hold
+  await assertSucceeds(adminDb.collection("free_library_materials").get());
+  await assertSucceeds(
+    adminDb.collection("free_library_materials").doc("fl_mat_econ_u1").update({
+      title: "Unit 1 – Indian Economy (Revised)",
+      enabled: false,
+      updatedAt: updated,
+    })
+  );
+  // Shadow field rejected even for Admin
+  await assertFails(
+    adminDb.collection("free_library_subjects").doc("fl_subj_shadow").set({
+      ...validSubject,
+      priceInr: 99,
+    })
+  );
+  // Mutating createdAt rejected
+  await assertFails(
+    adminDb.collection("free_library_materials").doc("fl_mat_econ_u1").update({
+      createdAt: updated,
+      updatedAt: updated,
+    })
+  );
+  // Student cannot update or delete
+  await assertFails(
+    baStudentDb.collection("free_library_materials").doc("fl_mat_econ_u1").delete()
+  );
+  // Admin can delete cleanly
+  await assertSucceeds(adminDb.collection("free_library_materials").doc("fl_mat_econ_u2").delete());
+});
+
+
 
 
 

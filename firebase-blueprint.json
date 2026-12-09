@@ -239,6 +239,58 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "pdfId", "pageNumber", "color", "left", "top", "right", "bottom", "clientHash", "createdAt", "updatedAt"]
+    },
+    "FreeLibrarySemester": {
+      "title": "FreeLibrarySemester",
+      "description": "BA Free Study Material Library semester entry managed by admins under /free_library_semesters/{semesterId}.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "semesterNumber": { "type": "integer" },
+        "sortOrder": { "type": "integer" },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "semesterNumber", "sortOrder", "enabled", "createdAt", "updatedAt"]
+    },
+    "FreeLibrarySubject": {
+      "title": "FreeLibrarySubject",
+      "description": "BA Free Study Material Library subject entry managed by admins under /free_library_subjects/{subjectId}.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "description": { "type": "string" },
+        "medium": { "type": "string" },
+        "sortOrder": { "type": "integer" },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "subtitle", "medium", "sortOrder", "enabled", "createdAt", "updatedAt"]
+    },
+    "FreeLibraryMaterial": {
+      "title": "FreeLibraryMaterial",
+      "description": "Free BA PDF study material metadata stored separately from paid study_materials and purchases under /free_library_materials/{materialId}.",
+      "type": "object",
+      "properties": {
+        "subjectId": { "type": "string" },
+        "semesterId": { "type": "string" },
+        "subjectName": { "type": "string" },
+        "semesterName": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "storagePath": { "type": "string" },
+        "fileSizeBytes": { "type": "integer" },
+        "pageCount": { "type": "integer" },
+        "sha256Checksum": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "uploadedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["subjectId", "semesterId", "subjectName", "semesterName", "title", "storagePath", "fileSizeBytes", "pageCount", "sha256Checksum", "enabled", "uploadedBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -252,6 +304,9 @@
     "/support_chats/{studentUid}/messages/{messageId}": { "schema": { "$ref": "#/entities/ChatMessage" }, "description": "Real-time chat messages" },
     "/admins/{adminUid}": { "schema": { "$ref": "#/entities/AdminRecord" }, "description": "Authorized Super Admin registry" },
     "/study_materials/{materialId}": { "schema": { "$ref": "#/entities/StudyMaterial" }, "description": "Individual paid PDFs & free PYQs" },
+    "/free_library_semesters/{semesterId}": { "schema": { "$ref": "#/entities/FreeLibrarySemester" }, "description": "BA Free Study Material Library semesters (separate from paid catalog)" },
+    "/free_library_subjects/{subjectId}": { "schema": { "$ref": "#/entities/FreeLibrarySubject" }, "description": "BA Free Study Material Library subjects (separate from paid catalog)" },
+    "/free_library_materials/{materialId}": { "schema": { "$ref": "#/entities/FreeLibraryMaterial" }, "description": "BA Free Study Material Library PDF metadata (separate from paid catalog & purchases)" },
     "/transactions/{transactionId}": { "schema": { "$ref": "#/entities/PaymentTransaction" }, "description": "Payment orders & verified transaction ledger" },
     "/webhook_events/{eventId}": { "description": "Backend-only Cashfree webhook idempotency ledger" },
     "/app_config/{configId}": { "description": "Payment gateway, support contacts, and admin online presence" }

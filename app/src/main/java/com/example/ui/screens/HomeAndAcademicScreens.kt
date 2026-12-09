@@ -117,6 +117,10 @@ fun HomeDashboardScreen(
     onOpenBaProgramme: () -> Unit,
     onOpenBscProgramme: () -> Unit,
     onOpenFreePyqs: () -> Unit,
+    showBaFreeLibrary: Boolean = false,
+    freeLibrarySubjectCount: Int = 0,
+    freeLibraryMaterialCount: Int = 0,
+    onOpenBaFreeLibrary: () -> Unit = {},
     onOpenMyLibrary: () -> Unit,
     onOpenComingSoon: () -> Unit,
     onOpenAbout: () -> Unit,
@@ -325,6 +329,18 @@ fun HomeDashboardScreen(
                         .weight(1f)
                         .testTag("home_bsc_card"),
                     onClick = onOpenBscProgramme
+                )
+            }
+        }
+
+        // BA-Only Free Study Material Library Card (strictly hidden from B.Sc. students)
+        if (showBaFreeLibrary) {
+            item {
+                BaFreeLibraryEntryCard(
+                    subjectCount = freeLibrarySubjectCount,
+                    materialCount = freeLibraryMaterialCount,
+                    testTag = "home_ba_free_library_card",
+                    onClick = onOpenBaFreeLibrary
                 )
             }
         }
@@ -759,6 +775,10 @@ fun ProgrammeOverviewScreen(
     accessLevel: AccessLevel,
     onSelectYear: (AcademicYear) -> Unit,
     onViewAllYears: () -> Unit,
+    showBaFreeLibrary: Boolean = false,
+    freeLibrarySubjectCount: Int = 0,
+    freeLibraryMaterialCount: Int = 0,
+    onOpenBaFreeLibrary: () -> Unit = {},
     onSignIn: () -> Unit,
     onOpenAdmin: () -> Unit,
     onBack: () -> Unit
@@ -803,6 +823,17 @@ fun ProgrammeOverviewScreen(
                             color = PureWhite.copy(alpha = 0.92f)
                         )
                     }
+                }
+            }
+
+            if (programmeId == EduSangamConstants.PROG_BA_ID && showBaFreeLibrary) {
+                item {
+                    BaFreeLibraryEntryCard(
+                        subjectCount = freeLibrarySubjectCount,
+                        materialCount = freeLibraryMaterialCount,
+                        testTag = "ba_programme_free_library_card",
+                        onClick = onOpenBaFreeLibrary
+                    )
                 }
             }
 

@@ -35,6 +35,11 @@ object Routes {
     const val LIVE_CHAT = "live_chat"
     const val NOTIFICATIONS = "notifications"
 
+    // 19B: BA-Only Free Study Material Library (separate from paid catalog)
+    const val FREE_STUDY_LIBRARY = "free_study_library"
+    const val FREE_LIBRARY_SUBJECT = "free_library_subject/{subjectId}"
+    const val FREE_LIBRARY_PDF_READER = "free_library_pdf_reader/{materialId}"
+
     // 24–26: Super Admin Owner Console, Broadcast Notifications & Chat Thread
     const val SUPER_ADMIN_DASHBOARD = "super_admin_dashboard"
     const val ADMIN_BROADCAST_NOTIFICATIONS = "admin_broadcast_notifications"
@@ -47,5 +52,7 @@ object Routes {
     fun checkout(materialId: String) = "checkout/$materialId"
     fun paymentStatus(transactionId: String) = "payment_status/$transactionId"
     fun pdfReader(materialId: String) = "pdf_reader/$materialId"
+    fun freeLibrarySubject(subjectId: String) = "free_library_subject/$subjectId"
+    fun freeLibraryPdfReader(materialId: String) = "free_library_pdf_reader/$materialId"
     fun adminChatThread(studentUid: String) = "admin_chat_thread/$studentUid"
 }

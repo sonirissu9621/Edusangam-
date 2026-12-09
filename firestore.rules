@@ -40,6 +40,16 @@ service cloud.firestore {
         (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
+    function isBaStudent() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountStatus == 'active' &&
+        ('programmePref' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.programmePref is string &&
+        !get(/databases/$(database)/documents/users/$(request.auth.uid)).data.programmePref.lower().matches('.*(b\\.?\\s?sc|science).*') &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.programmePref.lower().matches('.*(bachelor of arts|\\(ba\\)|^ba$|^ba[^a-z]|[^a-z]ba$|[^a-z]ba[^a-z]|b\\.a\\.?).*');
+    }
+
     function isValidTimestamp(ts) {
       return ts is timestamp && ts <= request.time;
     }
@@ -500,6 +510,57 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidFreeLibrarySemester(data) {
+      return data.keys().hasAll(['name', 'semesterNumber', 'sortOrder', 'enabled', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'semesterNumber', 'sortOrder', 'enabled', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+        data.semesterNumber is int && data.semesterNumber >= 1 && data.semesterNumber <= 20 &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+        data.enabled is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFreeLibrarySubject(data) {
+      return data.keys().hasAll(['name', 'subtitle', 'medium', 'sortOrder', 'enabled', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'subtitle', 'description', 'medium', 'sortOrder', 'enabled', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        data.subtitle is string && data.subtitle.size() >= 1 && data.subtitle.size() <= 160 &&
+        isOptionalString(data, 'description', 600) &&
+        data.medium is string && data.medium.size() >= 1 && data.medium.size() <= 60 &&
+        data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+        data.enabled is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFreeLibraryMaterial(data) {
+      return data.keys().hasAll([
+          'subjectId', 'semesterId', 'subjectName', 'semesterName',
+          'title', 'storagePath', 'fileSizeBytes', 'pageCount',
+          'sha256Checksum', 'enabled', 'uploadedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'subjectId', 'semesterId', 'subjectName', 'semesterName',
+          'title', 'description', 'storagePath', 'fileSizeBytes', 'pageCount',
+          'sha256Checksum', 'enabled', 'uploadedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.subjectId) &&
+        isValidId(data.semesterId) &&
+        data.subjectName is string && data.subjectName.size() >= 1 && data.subjectName.size() <= 120 &&
+        data.semesterName is string && data.semesterName.size() >= 1 && data.semesterName.size() <= 80 &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 200 &&
+        isOptionalString(data, 'description', 1000) &&
+        data.storagePath is string && data.storagePath.size() >= 5 && data.storagePath.size() <= 300 &&
+        data.fileSizeBytes is int && data.fileSizeBytes >= 1 && data.fileSizeBytes <= 52428800 &&
+        data.pageCount is int && data.pageCount >= 1 && data.pageCount <= 5000 &&
+        data.sha256Checksum is string && data.sha256Checksum.size() >= 16 && data.sha256Checksum.size() <= 128 &&
+        data.enabled is bool &&
+        data.uploadedBy is string && data.uploadedBy.size() >= 1 && data.uploadedBy.size() <= 128 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     // --- USERS, PURCHASES, FCM TOKENS & USER NOTIFICATIONS ---
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -899,6 +960,43 @@ service cloud.firestore {
         isValidSecurityLog(incoming()) &&
         (incoming().userId == request.auth.uid || isAdmin());
       allow update, delete: if false;
+    }
+
+    // --- BA FREE STUDY MATERIAL LIBRARY (SEPARATE FROM PAID CATALOG & PURCHASES) ---
+    // Accessible ONLY to authorized Admins (full CRUD) and active BA students (enabled items only).
+    match /free_library_semesters/{semesterId} {
+      allow get: if isValidId(semesterId) && (isAdmin() || (isBaStudent() && existing().enabled == true));
+      allow list: if isAdmin() || (isBaStudent() && resource.data.enabled == true);
+      allow create: if isAdmin() && isValidId(semesterId) && isValidFreeLibrarySemester(incoming());
+      allow update: if isAdmin() && isValidId(semesterId) &&
+        isValidFreeLibrarySemester(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(semesterId);
+    }
+
+    match /free_library_subjects/{subjectId} {
+      allow get: if isValidId(subjectId) && (isAdmin() || (isBaStudent() && existing().enabled == true));
+      allow list: if isAdmin() || (isBaStudent() && resource.data.enabled == true);
+      allow create: if isAdmin() && isValidId(subjectId) && isValidFreeLibrarySubject(incoming());
+      allow update: if isAdmin() && isValidId(subjectId) &&
+        isValidFreeLibrarySubject(incoming()) &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(subjectId);
+    }
+
+    match /free_library_materials/{materialId} {
+      allow get: if isValidId(materialId) && (isAdmin() || (isBaStudent() && existing().enabled == true));
+      allow list: if isAdmin() || (isBaStudent() && resource.data.enabled == true);
+      allow create: if isAdmin() && isValidId(materialId) &&
+        isValidFreeLibraryMaterial(incoming()) &&
+        exists(/databases/$(database)/documents/free_library_subjects/$(incoming().subjectId)) &&
+        exists(/databases/$(database)/documents/free_library_semesters/$(incoming().semesterId));
+      allow update: if isAdmin() && isValidId(materialId) &&
+        isValidFreeLibraryMaterial(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        exists(/databases/$(database)/documents/free_library_subjects/$(incoming().subjectId)) &&
+        exists(/databases/$(database)/documents/free_library_semesters/$(incoming().semesterId));
+      allow delete: if isAdmin() && isValidId(materialId);
     }
   }
 }

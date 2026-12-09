@@ -1632,5 +1632,153 @@ test("12. R2 PDF vault enforces admin upload/delete, validates %PDF header, and 
   assert.equal(r2Bucket.store.has("pdfs/mat_paid_r2.pdf"), false);
 });
 
+test("13. Free Study Material Library R2 download: BA-only free access without purchase, B.Sc. lockout, disabled guard & paid catalog isolation", async () => {
+  const { publicKey, privateKey } = await createRsaTestKeys();
+  const nowSec = 1760000000;
+  const nowMs = nowSec * 1000;
+  const r2Bucket = createInMemoryR2Bucket();
+  const envWithR2 = { ...BASE_SANDBOX_ENV, PDF_BUCKET: r2Bucket };
+
+  const fs = createInMemoryFirestore({
+    "users/admin_uid": {
+      fullName: "Rishabh Admin",
+      email: "rishabhsoni962@gmail.com",
+      role: "super_admin",
+      accountStatus: "active",
+    },
+    "users/ba_student": {
+      fullName: "Ananya BA",
+      email: "ba@example.com",
+      programmePref: "Bachelor of Arts (BA)",
+      role: "student",
+      accountStatus: "active",
+    },
+    "users/bsc_student": {
+      fullName: "Rohan BSc",
+      email: "bsc@example.com",
+      programmePref: "Bachelor of Science (B.Sc.)",
+      role: "student",
+      accountStatus: "active",
+    },
+    "free_library_materials/fl_mat_econ_u1": {
+      subjectId: "fl_subj_indian_economy",
+      semesterId: "fl_sem_1",
+      title: "Indian Economy Unit 1",
+      storagePath: "r2://edusangam-pdfs/pdfs/fl_mat_econ_u1.pdf",
+      enabled: true,
+    },
+    "free_library_materials/fl_mat_disabled": {
+      subjectId: "fl_subj_indian_economy",
+      semesterId: "fl_sem_1",
+      title: "Disabled Draft",
+      storagePath: "r2://edusangam-pdfs/pdfs/fl_mat_disabled.pdf",
+      enabled: false,
+    },
+    "study_materials/mat_paid_isolated": {
+      title: "Paid Notes",
+      priceInr: 99,
+      isFree: false,
+      published: true,
+      storagePath: "r2://edusangam-pdfs/pdfs/mat_paid_isolated.pdf",
+    },
+  });
+
+  const makeToken = (uid, email) =>
+    signTestJwt(
+      privateKey,
+      { alg: "RS256", typ: "JWT", kid: "k1" },
+      {
+        aud: BASE_SANDBOX_ENV.FIREBASE_PROJECT_ID,
+        iss: `https://securetoken.google.com/${BASE_SANDBOX_ENV.FIREBASE_PROJECT_ID}`,
+        sub: uid,
+        email,
+        email_verified: true,
+        iat: nowSec - 30,
+        auth_time: nowSec - 30,
+        exp: nowSec + 3600,
+      }
+    );
+
+  const adminToken = await makeToken("admin_uid", "rishabhsoni962@gmail.com");
+  const baToken = await makeToken("ba_student", "ba@example.com");
+  const bscToken = await makeToken("bsc_student", "bsc@example.com");
+
+  const worker = createWorkerHandler({
+    nowMsImpl: () => nowMs,
+    verifyIdTokenImpl: (tok, proj) =>
+      verifyFirebaseIdToken(tok, proj, nowSec, { getPublicKey: async () => publicKey }),
+    createFirestoreClientImpl: () => fs,
+  });
+
+  const pdfBytes = new TextEncoder().encode("%PDF-1.7\n%BAFreeLibraryPDF\n%%EOF");
+
+  // Upload all 3 PDFs via Admin R2 upload endpoint
+  for (const id of ["fl_mat_econ_u1", "fl_mat_disabled", "mat_paid_isolated"]) {
+    const up = await worker.fetch(
+      new Request(`https://edusangam-payment.rishabhsoni962.workers.dev/api/pdfs/upload?materialId=${id}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/pdf" },
+        body: pdfBytes,
+      }),
+      envWithR2
+    );
+    assert.equal(up.status, 200);
+  }
+
+  // 1) BA student downloads enabled free library PDF with ZERO purchase record
+  const baDl = await worker.fetch(
+    new Request("https://edusangam-payment.rishabhsoni962.workers.dev/api/pdfs/download?materialId=fl_mat_econ_u1&source=free_library", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${baToken}` },
+    }),
+    envWithR2
+  );
+  assert.equal(baDl.status, 200);
+  assert.equal(baDl.headers.get("Content-Type"), "application/pdf");
+  assert.equal(baDl.headers.get("X-EduSangam-Library-Source"), "free_library");
+  assert.equal(fs.docs.has("users/ba_student/purchases/fl_mat_econ_u1"), false);
+
+  // 2) B.Sc. student is strictly blocked (403 BA_ONLY_LIBRARY)
+  const bscDl = await worker.fetch(
+    new Request("https://edusangam-payment.rishabhsoni962.workers.dev/api/pdfs/download?materialId=fl_mat_econ_u1&source=free_library", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${bscToken}` },
+    }),
+    envWithR2
+  );
+  assert.equal(bscDl.status, 403);
+  assert.equal((await bscDl.json()).error, "BA_ONLY_LIBRARY");
+
+  // 3) Disabled free library PDF is blocked for BA student (403) but previewable by Admin (200)
+  const baDisabledDl = await worker.fetch(
+    new Request("https://edusangam-payment.rishabhsoni962.workers.dev/api/pdfs/download?materialId=fl_mat_disabled&source=free_library", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${baToken}` },
+    }),
+    envWithR2
+  );
+  assert.equal(baDisabledDl.status, 403);
+
+  const adminDisabledDl = await worker.fetch(
+    new Request("https://edusangam-payment.rishabhsoni962.workers.dev/api/pdfs/download?materialId=fl_mat_disabled&source=free_library", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }),
+    envWithR2
+  );
+  assert.equal(adminDisabledDl.status, 200);
+
+  // 4) Paid PDF CANNOT be bypassed using ?source=free_library (returns 404 from free_library_materials!)
+  const bypassAttempt = await worker.fetch(
+    new Request("https://edusangam-payment.rishabhsoni962.workers.dev/api/pdfs/download?materialId=mat_paid_isolated&source=free_library", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${baToken}` },
+    }),
+    envWithR2
+  );
+  assert.equal(bypassAttempt.status, 404);
+});
+
+
 
 
