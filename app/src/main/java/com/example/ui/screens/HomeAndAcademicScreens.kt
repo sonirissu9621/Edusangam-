@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,11 +25,14 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Biotech
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Lock
@@ -54,9 +58,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -64,7 +70,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.AcademicYear
 import com.example.model.AccessLevel
@@ -102,8 +111,25 @@ import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.WhiteBlueCardBrush
 import com.example.ui.theme.WhiteBlueSubtleCanvasBrush
 
+data class HomeGridTileSpec(
+    val id: String,
+    val label: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val gradientStart: Color,
+    val gradientEnd: Color,
+    val shadowColor: Color,
+    val iconTint: Color = PureWhite,
+    val badgeText: String? = null,
+    val badgeBg: Color = GoldContainerLight,
+    val badgeFg: Color = GoldDark,
+    val testTag: String,
+    val onClick: () -> Unit
+)
+
 /**
- * Screen 5: Home Dashboard — Premium EdTech mobile hub.
+ * Screen 5: Home Dashboard — Preserves the original upper EDUSANGAM Home Screen design
+ * (header, Super Admin banner, University of Allahabad hero banner, Active Programmes + BA card)
+ * with a modern Jio-style 3-column 3D-icon shortcut grid below the BA Programme card.
  */
 @Composable
 fun HomeDashboardScreen(
@@ -117,30 +143,173 @@ fun HomeDashboardScreen(
     onOpenMyPurchases: () -> Unit = {},
     onOpenUniversityOfAllahabad: () -> Unit,
     onOpenBaProgramme: () -> Unit,
-    onOpenBscProgramme: () -> Unit,
+    onOpenBscProgramme: () -> Unit = {},
     onOpenFreePyqs: () -> Unit,
-    showBaFreeLibrary: Boolean = false,
+    showBaFreeLibrary: Boolean = true,
     freeLibrarySubjectCount: Int = 0,
     freeLibraryMaterialCount: Int = 0,
     onOpenBaFreeLibrary: () -> Unit = {},
+    onOpenBaSyllabus: () -> Unit = {},
+    onOpenImportantUpdates: () -> Unit = {},
+    onOpenRevisionSeries: () -> Unit = {},
     onOpenAuResults: () -> Unit = {},
     onOpenAppGuide: () -> Unit = {},
     onOpenMyLibrary: () -> Unit,
-    onOpenComingSoon: () -> Unit,
+    onOpenComingSoon: () -> Unit = {},
     onOpenAbout: () -> Unit,
     onOpenSupport: () -> Unit,
     onOpenSignIn: () -> Unit,
     onOpenSuperAdmin: () -> Unit
 ) {
+    val gridTiles = listOf(
+        HomeGridTileSpec(
+            id = "free_study_material",
+            label = "Free Study Material",
+            icon = Icons.AutoMirrored.Filled.MenuBook,
+            gradientStart = Color(0xFF22C55E),
+            gradientEnd = Color(0xFF0E7A46),
+            shadowColor = Color(0xFF15803D),
+            badgeText = "FREE",
+            badgeBg = SuccessContainer,
+            badgeFg = SuccessGreen,
+            testTag = "home_grid_free_study_material",
+            onClick = onOpenBaFreeLibrary
+        ),
+        HomeGridTileSpec(
+            id = "pyqs",
+            label = "Previous Year Questions",
+            icon = Icons.Default.AutoStories,
+            gradientStart = Color(0xFF3B82F6),
+            gradientEnd = Color(0xFF1D4ED8),
+            shadowColor = RoyalBluePrimary,
+            badgeText = "PYQs",
+            badgeBg = SuccessContainer,
+            badgeFg = SuccessGreen,
+            testTag = "home_grid_pyqs",
+            onClick = onOpenFreePyqs
+        ),
+        HomeGridTileSpec(
+            id = "ba_syllabus",
+            label = "Syllabus",
+            icon = Icons.Default.FactCheck,
+            gradientStart = Color(0xFFF5C542),
+            gradientEnd = Color(0xFFC28E0E),
+            shadowColor = GoldDark,
+            iconTint = NavyDeep,
+            badgeText = "BA",
+            badgeBg = SkyBlueLight,
+            badgeFg = RoyalBlueDeep,
+            testTag = "home_grid_ba_syllabus",
+            onClick = onOpenBaSyllabus
+        ),
+        HomeGridTileSpec(
+            id = "au_results",
+            label = "AU Results",
+            icon = Icons.Default.Public,
+            gradientStart = Color(0xFF2563EB),
+            gradientEnd = Color(0xFF1E3A8A),
+            shadowColor = RoyalBlueDeep,
+            badgeText = "LIVE",
+            badgeBg = GoldPrimary,
+            badgeFg = NavyDeep,
+            testTag = "home_grid_au_results",
+            onClick = onOpenAuResults
+        ),
+        HomeGridTileSpec(
+            id = "important_updates",
+            label = "Important Updates",
+            icon = Icons.Default.Campaign,
+            gradientStart = Color(0xFFFBBF24),
+            gradientEnd = Color(0xFFD97706),
+            shadowColor = Color(0xFFB45309),
+            iconTint = NavyDeep,
+            badgeText = if (unreadNotificationCount > 0) {
+                if (unreadNotificationCount > 99) "99+" else "$unreadNotificationCount"
+            } else {
+                "NEW"
+            },
+            badgeBg = if (unreadNotificationCount > 0) RoyalBluePrimary else GoldContainerLight,
+            badgeFg = if (unreadNotificationCount > 0) PureWhite else GoldDark,
+            testTag = "home_grid_important_updates",
+            onClick = onOpenImportantUpdates
+        ),
+        HomeGridTileSpec(
+            id = "revision_series",
+            label = "Revision Series",
+            icon = Icons.Default.AutoAwesome,
+            gradientStart = Color(0xFF4F46E5),
+            gradientEnd = Color(0xFF1E3A8A),
+            shadowColor = RoyalBlueDeep,
+            badgeText = "SERIES",
+            badgeBg = GoldContainerLight,
+            badgeFg = GoldDark,
+            testTag = "home_grid_revision_series",
+            onClick = onOpenRevisionSeries
+        ),
+        HomeGridTileSpec(
+            id = "my_purchases",
+            label = "My Purchases",
+            icon = Icons.Default.ShoppingBag,
+            gradientStart = Color(0xFFEAB308),
+            gradientEnd = Color(0xFFB47B07),
+            shadowColor = GoldDark,
+            iconTint = NavyDeep,
+            badgeText = if (purchases.isNotEmpty()) "${purchases.size}" else null,
+            badgeBg = GoldPrimary,
+            badgeFg = NavyDeep,
+            testTag = "home_grid_my_purchases",
+            onClick = onOpenMyPurchases
+        ),
+        HomeGridTileSpec(
+            id = "protected_pdf_library",
+            label = "Protected PDF Library",
+            icon = Icons.Default.LibraryBooks,
+            gradientStart = Color(0xFF2563EB),
+            gradientEnd = Color(0xFF172F6E),
+            shadowColor = RoyalBluePrimary,
+            badgeText = "PDF",
+            badgeBg = SkyBlueLight,
+            badgeFg = RoyalBlueDeep,
+            testTag = "home_grid_protected_library",
+            onClick = onOpenMyLibrary
+        ),
+        HomeGridTileSpec(
+            id = "app_guide",
+            label = "App Guide",
+            icon = Icons.Default.PlayCircleOutline,
+            gradientStart = Color(0xFF38BDF8),
+            gradientEnd = Color(0xFF1D4ED8),
+            shadowColor = RoyalBluePrimary,
+            badgeText = "GUIDE",
+            badgeBg = GoldContainerLight,
+            badgeFg = GoldDark,
+            testTag = "home_grid_app_guide",
+            onClick = onOpenAppGuide
+        ),
+        HomeGridTileSpec(
+            id = "help_support",
+            label = "Help & Support",
+            icon = Icons.Default.SupportAgent,
+            gradientStart = Color(0xFF1D4ED8),
+            gradientEnd = Color(0xFF102A54),
+            shadowColor = NavyDeep,
+            testTag = "home_grid_help_support",
+            onClick = onOpenSupport
+        )
+    )
+
+    val gridRows = remember(gridTiles) { gridTiles.chunked(3) }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(WhiteBlueSubtleCanvasBrush),
+            .background(WhiteBlueSubtleCanvasBrush)
+            .testTag("home_dashboard_screen"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Brand Greeting Header
-        item {
+        // 1. Original Brand Greeting Header (Logo, EDUSANGAM, Welcome/Admin identity, Bell & Owner/Verified badge)
+        item(key = "home_brand_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -218,15 +387,15 @@ fun HomeDashboardScreen(
             }
         }
 
-        // Super Admin quick banner (strictly visible ONLY to verified Super Admin)
+        // 2. Original Super Admin Dashboard Banner (strictly visible ONLY to verified Super Admin)
         if (accessLevel == AccessLevel.SUPER_ADMIN) {
-            item {
+            item(key = "home_super_admin_banner") {
                 SuperAdminBanner(onOpenDashboard = onOpenSuperAdmin)
             }
         }
 
-        // Hero Banner: University of Allahabad
-        item {
+        // 3. Original University of Allahabad Promotional Image Banner
+        item(key = "home_uoa_hero_banner") {
             Card(
                 onClick = onOpenUniversityOfAllahabad,
                 modifier = Modifier
@@ -302,14 +471,16 @@ fun HomeDashboardScreen(
             }
         }
 
-        // Active Programmes: ONLY BA & B.Sc.
-        item {
+        // 4. Original Active Programmes Heading & Subtitle
+        item(key = "home_active_programmes_header") {
             SectionHeader(
                 title = "Active Programmes",
                 subtitle = "University of Allahabad • Individual Paid Subject PDFs"
             )
         }
-        item {
+
+        // 5. Original BA Programme Card (B.Sc. hidden from student-facing interface; Super Admin keeps full CMS & data intact)
+        item(key = "home_ba_programme_card_row") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -320,338 +491,177 @@ fun HomeDashboardScreen(
                     subtitle = "Years • Semesters • Subjects",
                     icon = Icons.AutoMirrored.Filled.MenuBook,
                     modifier = Modifier
-                        .weight(1f)
+                        .fillMaxWidth()
                         .testTag("home_ba_card"),
                     onClick = onOpenBaProgramme
                 )
-                ProgrammeQuickCard(
-                    badge = "B.Sc.",
-                    title = "Bachelor of Science",
-                    subtitle = "Years • Semesters • Subjects",
-                    icon = Icons.Default.Biotech,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("home_bsc_card"),
-                    onClick = onOpenBscProgramme
-                )
             }
         }
 
-        // BA-Only Free Study Material Library Card (strictly hidden from B.Sc. students)
-        if (showBaFreeLibrary) {
-            item {
-                BaFreeLibraryEntryCard(
-                    subjectCount = freeLibrarySubjectCount,
-                    materialCount = freeLibraryMaterialCount,
-                    testTag = "home_ba_free_library_card",
-                    onClick = onOpenBaFreeLibrary
-                )
-            }
-        }
-
-        // 100% FREE Previous Year Question Papers (PYQ) Banner Card
-        item {
-            Card(
-                onClick = onOpenFreePyqs,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("home_free_pyq_card"),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-                border = BorderStroke(1.2.dp, SuccessGreen.copy(alpha = 0.55f)),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.horizontalGradient(
-                                colors = listOf(Color(0xFF0A5C36), Color(0xFF15803D))
-                            )
-                        )
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(50.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(PureWhite.copy(alpha = 0.18f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.AutoStories, contentDescription = null, tint = PureWhite)
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        StatusPill(
-                            text = "100% FREE • PYQ",
-                            containerColor = PureWhite,
-                            contentColor = SuccessGreen
-                        )
-                        Text(
-                            text = "Previous Year Question Papers",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = PureWhite,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (pyqCount > 0) "$pyqCount free past exam paper(s) ready to read" else "BA & B.Sc. past exam papers — completely free",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = PureWhite.copy(alpha = 0.9f)
-                        )
-                    }
-                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = PureWhite)
-                }
-            }
-        }
-
-        // Dedicated Allahabad University Results Section (Separate from paid materials)
-        item {
-            Card(
-                onClick = onOpenAuResults,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("home_au_results_card"),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-                border = BorderStroke(1.3.dp, GoldPrimary.copy(alpha = 0.75f)),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(RoyalBlueBannerBrush)
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(50.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(GoldPrimary.copy(alpha = 0.22f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Public,
-                            contentDescription = stringResource(R.string.home_au_results_title),
-                            tint = GoldLight
-                        )
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        StatusPill(
-                            text = "OFFICIAL PORTAL • AU",
-                            containerColor = GoldPrimary,
-                            contentColor = NavyDeep
-                        )
-                        Text(
-                            text = stringResource(R.string.home_au_results_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = PureWhite,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = stringResource(R.string.home_au_results_subtitle),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = PureWhite.copy(alpha = 0.9f)
-                        )
-                    }
-                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = GoldLight)
-                }
-            }
-        }
-
-        // App Guide / How to Use EduSangam Card (Reopens the 4-slide Story guide without logging out)
-        item {
-            Card(
-                onClick = onOpenAppGuide,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("home_app_guide_card"),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = PureWhite),
-                border = BorderStroke(1.dp, RoyalBluePrimary.copy(alpha = 0.35f)),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(SkyBlueLight),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayCircleOutline,
-                            contentDescription = stringResource(R.string.home_app_guide_title),
-                            tint = RoyalBlueDeep
-                        )
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        StatusPill(
-                            text = "APP GUIDE • 4 SLIDES",
-                            containerColor = GoldContainerLight,
-                            contentColor = GoldDark
-                        )
-                        Text(
-                            text = stringResource(R.string.home_app_guide_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = NavyDeep,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = stringResource(R.string.home_app_guide_subtitle),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SlateTextSecondary
-                        )
-                    }
-                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = RoyalBluePrimary)
-                }
-            }
-        }
-
-        // My Library & My Purchases Snapshot Cards
-        item {
-            Card(
-                onClick = onOpenMyPurchases,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("home_my_purchases_card"),
-                colors = CardDefaults.cardColors(containerColor = PureWhite),
-                border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.65f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(GoldContainerLight),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.ShoppingBag, contentDescription = null, tint = GoldDark)
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("My Purchases", style = MaterialTheme.typography.titleMedium, color = NavyDeep, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = if (accessLevel == AccessLevel.GUEST) {
-                                "Sign in to view your purchased study PDFs & payment receipts."
-                            } else if (purchases.isEmpty()) {
-                                "No purchased PDFs yet • Only verified purchases appear here"
-                            } else {
-                                "${purchases.size} verified PDF purchase(s) • Tap to open or view receipts"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = GoldDark)
-                }
-            }
-        }
-
-        item {
-            Card(
-                onClick = onOpenMyLibrary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("home_library_card"),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(SkyBlueLight),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.LibraryBooks, contentDescription = null, tint = RoyalBluePrimary)
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("My Protected PDF Library", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = if (accessLevel == AccessLevel.GUEST) {
-                                "Sign in to purchase & read individual protected study PDFs inside EDUSANGAM."
-                            } else {
-                                "${purchases.size} unlocked PDF(s) ready • $materialsCount published in catalog"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Icon(Icons.Default.ChevronRight, contentDescription = null)
-                }
-            }
-        }
-
-        // Coming Soon Banner
-        item {
+        // 6. Jio-Style 3-Column Feature Shortcut Grid (Strictly BELOW the BA Programme Card)
+        item(key = "home_shortcuts_section_header") {
             SectionHeader(
-                title = "More Universities & Programmes",
-                trailing = {
-                    TextButton(
-                        onClick = onOpenComingSoon,
-                        modifier = Modifier.testTag("home_view_coming_soon_button")
-                    ) {
-                        Text("View All")
-                    }
-                }
-            )
-            ComingSoonNoticeCard(
-                title = "B.Com., LL.B., M.A., M.Sc. & Other Universities",
-                subtitle = "Expanding across Uttar Pradesh & India"
+                title = "Quick Access",
+                subtitle = "Free Material, PYQs, Syllabus, Results & More"
             )
         }
 
-        // Quick Links: About & Support
-        item {
+        items(gridRows.size, key = { rowIdx -> "home_grid_row_$rowIdx" }) { rowIndex ->
+            val rowItems = gridRows[rowIndex]
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                OutlinedButton(
+                rowItems.forEach { tile ->
+                    HomeIconGridCard(
+                        tile = tile,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                repeat(3 - rowItems.size) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+
+        // Compact About Link Footer
+        item(key = "home_about_footer") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                TextButton(
                     onClick = onOpenAbout,
                     modifier = Modifier
-                        .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag("home_about_button")
                 ) {
-                    Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(
+                        imageVector = Icons.Default.Info,
+                        contentDescription = null,
+                        tint = SlateTextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
                     Spacer(Modifier.width(6.dp))
-                    Text("About Us")
+                    Text(
+                        text = "About EduSangam",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = SlateTextSecondary
+                    )
                 }
-                OutlinedButton(
-                    onClick = onOpenSupport,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("home_support_button")
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeIconGridCard(
+    tile: HomeGridTileSpec,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        onClick = tile.onClick,
+        modifier = modifier
+            .heightIn(min = 120.dp)
+            .testTag(tile.testTag),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = PureWhite),
+        border = BorderStroke(1.dp, BlueBorderSoft),
+        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp, pressedElevation = 1.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            PureWhite,
+                            Color(0xFFF6FAFF)
+                        )
+                    )
+                )
+                .padding(horizontal = 8.dp, vertical = 12.dp)
+        ) {
+            if (!tile.badgeText.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = tile.badgeBg,
+                    modifier = Modifier.align(Alignment.TopEnd)
                 ) {
-                    Icon(Icons.Default.SupportAgent, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Support")
+                    Text(
+                        text = tile.badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tile.badgeFg,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 8.5.sp,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
                 }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                // 3D-style dimensional icon medallion with glossy top sheen and tinted shadow
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .shadow(
+                            elevation = 6.dp,
+                            shape = RoundedCornerShape(16.dp),
+                            ambientColor = tile.shadowColor,
+                            spotColor = tile.shadowColor
+                        )
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    tile.gradientStart,
+                                    tile.gradientEnd
+                                )
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    // Subtle top-half 3D specular highlight overlay
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(24.dp)
+                            .align(Alignment.TopCenter)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        PureWhite.copy(alpha = 0.34f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                    )
+                    Icon(
+                        imageVector = tile.icon,
+                        contentDescription = tile.label,
+                        tint = tile.iconTint,
+                        modifier = Modifier.size(27.dp)
+                    )
+                }
+
+                Text(
+                    text = tile.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = NavyDeep,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    lineHeight = 14.5.sp
+                )
             }
         }
     }

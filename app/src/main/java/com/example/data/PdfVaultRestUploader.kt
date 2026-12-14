@@ -104,6 +104,7 @@ class PdfVaultRestUploader(
         isFree: Boolean,
         examYear: String,
         adminUid: String,
+        category: String = "",
         onProgress: (uploadedSteps: Int, totalSteps: Int, statusText: String) -> Unit
     ): Result<String> = withContext(Dispatchers.IO) {
         if (!isConfigured) {
@@ -156,6 +157,7 @@ class PdfVaultRestUploader(
             onProgress(93, 100, "Publishing study material metadata…")
 
             val normalizedType = if (materialType.equals("PYQ", ignoreCase = true)) "PYQ" else "NOTES"
+            val normalizedCategory = category.trim().uppercase().take(80).ifBlank { normalizedType }
             val effectiveFree = isFree || priceInr <= 0L
             val effectivePrice = if (effectiveFree) 0L else priceInr.coerceIn(1L, 100000L)
             val cleanExamYear = examYear.trim().take(40)
@@ -170,7 +172,7 @@ class PdfVaultRestUploader(
                 semesterId = semesterId,
                 subjectId = subjectId,
                 productId = generatedProductId,
-                category = normalizedType,
+                category = normalizedCategory,
                 storagePath = r2StoragePath,
                 title = title.trim().take(200),
                 description = description.trim().take(1000),

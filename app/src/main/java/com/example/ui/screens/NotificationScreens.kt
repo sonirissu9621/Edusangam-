@@ -152,7 +152,7 @@ fun StudentNotificationCenterScreen(
                             EmptyAcademicState(
                                 icon = Icons.Default.Notifications,
                                 title = "No Notifications Yet",
-                                description = "Official EDUSANGAM announcements, newly published BA/B.Sc. study PDFs, and payment confirmations will appear here."
+                                description = "Official EDUSANGAM announcements, newly published Allahabad University BA study PDFs, and payment confirmations will appear here."
                             )
                         }
                     } else {

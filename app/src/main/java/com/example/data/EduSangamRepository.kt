@@ -1571,11 +1571,13 @@ class EduSangamRepository(
         materialType: String = "NOTES",
         isFree: Boolean = false,
         examYear: String = "",
+        category: String = "",
         onProgress: (uploadedSteps: Int, totalSteps: Int, statusText: String) -> Unit = { _, _, _ -> }
     ): Result<String> {
         val materialId = existingMaterialId?.takeIf { it.isNotBlank() }
             ?: "mat_${UUID.randomUUID().toString().replace("-", "").take(14)}"
         val normalizedType = if (materialType.equals("PYQ", ignoreCase = true)) "PYQ" else "NOTES"
+        val normalizedCategory = category.trim().uppercase().take(80).ifBlank { normalizedType }
         val effectiveFree = isFree || priceInr <= 0L
         val effectivePrice = if (effectiveFree) 0L else priceInr.coerceIn(1L, 100000L)
         val cleanExamYear = examYear.trim().take(40)
@@ -1610,6 +1612,7 @@ class EduSangamRepository(
                 isFree = effectiveFree,
                 examYear = cleanExamYear,
                 adminUid = adminUid,
+                category = normalizedCategory,
                 onProgress = onProgress
             )
             if (r2Result.isSuccess) {
@@ -1639,10 +1642,12 @@ class EduSangamRepository(
         published: Boolean,
         materialType: String = "NOTES",
         isFree: Boolean = false,
-        examYear: String = ""
+        examYear: String = "",
+        category: String = ""
     ): Result<Unit> {
         val cleanId = sanitizeId(materialId)
         val normalizedType = if (materialType.equals("PYQ", ignoreCase = true)) "PYQ" else "NOTES"
+        val normalizedCategory = category.trim().uppercase().take(80).ifBlank { normalizedType }
         val effectiveFree = isFree || priceInr <= 0L
         val effectivePrice = if (effectiveFree) 0L else priceInr.coerceIn(1L, 100000L)
         return try {
@@ -1653,6 +1658,7 @@ class EduSangamRepository(
                     "description" to description.trim().take(1000),
                     "priceInr" to effectivePrice,
                     "materialType" to normalizedType,
+                    "category" to normalizedCategory,
                     "isFree" to effectiveFree,
                     "examYear" to examYear.trim().take(40),
                     "published" to published,

@@ -273,7 +273,7 @@ fun SuperAdminDashboardScreen(
                 replacingPdf = null
                 uploadInitialIsPyq = false
             },
-            onUpload = { uid, pid, yid, sid, subId, title, desc, price, pub, matType, isFree, examYear, bundle ->
+            onUpload = { uid, pid, yid, sid, subId, title, desc, price, pub, matType, isFree, examYear, category, bundle ->
                 adminViewModel.uploadOrReplacePdf(
                     existingMaterialId = replacingPdf?.id,
                     universityId = uid,
@@ -289,6 +289,7 @@ fun SuperAdminDashboardScreen(
                     materialType = matType,
                     isFree = isFree,
                     examYear = examYear,
+                    category = category,
                     onComplete = { showUploadPdfDialog = false; replacingPdf = null; uploadInitialIsPyq = false }
                 )
             }
@@ -298,8 +299,8 @@ fun SuperAdminDashboardScreen(
         AdminEditPdfMetadataDialog(
             material = mat,
             onDismiss = { editingPdfMeta = null },
-            onSave = { title, desc, price, pub, matType, isFree, examYear ->
-                adminViewModel.updateMaterialInfo(mat.id, title, desc, price, pub, matType, isFree, examYear)
+            onSave = { title, desc, price, pub, matType, isFree, examYear, category ->
+                adminViewModel.updateMaterialInfo(mat.id, title, desc, price, pub, matType, isFree, examYear, category)
                 editingPdfMeta = null
             }
         )

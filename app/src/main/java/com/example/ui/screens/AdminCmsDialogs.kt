@@ -443,14 +443,27 @@ fun AdminPdfUploadDialog(
         materialType: String,
         isFree: Boolean,
         examYear: String,
+        category: String,
         bundle: ValidatedPdfBundle
     ) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var isPyq by remember { mutableStateOf(replacingMaterial?.isPyq ?: initialIsPyq) }
-    var isFree by remember { mutableStateOf(replacingMaterial?.isFreeAccess ?: initialIsPyq) }
+    var selectedCategory by remember {
+        mutableStateOf(
+            when {
+                replacingMaterial?.isPyq == true || initialIsPyq -> "PYQ"
+                replacingMaterial?.category.equals("SYLLABUS", ignoreCase = true) -> "SYLLABUS"
+                replacingMaterial?.category.equals("REVISION_SERIES", ignoreCase = true) -> "REVISION_SERIES"
+                else -> "NOTES"
+            }
+        )
+    }
+    val isPyq = selectedCategory == "PYQ"
+    var isFree by remember {
+        mutableStateOf(replacingMaterial?.isFreeAccess ?: (initialIsPyq || selectedCategory == "SYLLABUS"))
+    }
     var examYear by remember { mutableStateOf(replacingMaterial?.examYear.orEmpty()) }
 
     var selectedUniv by remember {
@@ -563,29 +576,52 @@ fun AdminPdfUploadDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Category switcher: Paid Notes vs Free PYQ
+                // Category switcher: Study Notes, Free PYQ, BA Syllabus, Revision Series
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick = {
-                            isPyq = false
+                            selectedCategory = "NOTES"
                             if (priceInput == "0" || priceInput.isBlank()) priceInput = "49"
                             isFree = false
                         },
                         modifier = Modifier.weight(1f),
-                        colors = if (!isPyq) ButtonDefaults.outlinedButtonColors(containerColor = GoldContainerLight) else ButtonDefaults.outlinedButtonColors()
+                        colors = if (selectedCategory == "NOTES") ButtonDefaults.outlinedButtonColors(containerColor = GoldContainerLight) else ButtonDefaults.outlinedButtonColors()
                     ) {
                         Text("Study Notes", style = MaterialTheme.typography.labelMedium)
                     }
                     OutlinedButton(
                         onClick = {
-                            isPyq = true
+                            selectedCategory = "PYQ"
                             isFree = true
                             priceInput = "0"
                         },
                         modifier = Modifier.weight(1f),
-                        colors = if (isPyq) ButtonDefaults.outlinedButtonColors(containerColor = SuccessContainer) else ButtonDefaults.outlinedButtonColors()
+                        colors = if (selectedCategory == "PYQ") ButtonDefaults.outlinedButtonColors(containerColor = SuccessContainer) else ButtonDefaults.outlinedButtonColors()
                     ) {
                         Text("Free PYQ", style = MaterialTheme.typography.labelMedium, color = SuccessGreen)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = {
+                            selectedCategory = "SYLLABUS"
+                            isFree = true
+                            priceInput = "0"
+                        },
+                        modifier = Modifier.weight(1f).testTag("admin_upload_cat_syllabus"),
+                        colors = if (selectedCategory == "SYLLABUS") ButtonDefaults.outlinedButtonColors(containerColor = SuccessContainer) else ButtonDefaults.outlinedButtonColors()
+                    ) {
+                        Text("BA Syllabus", style = MaterialTheme.typography.labelMedium, color = SuccessGreen)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            selectedCategory = "REVISION_SERIES"
+                            if (priceInput.isBlank()) priceInput = "49"
+                        },
+                        modifier = Modifier.weight(1f).testTag("admin_upload_cat_revision"),
+                        colors = if (selectedCategory == "REVISION_SERIES") ButtonDefaults.outlinedButtonColors(containerColor = GoldContainerLight) else ButtonDefaults.outlinedButtonColors()
+                    ) {
+                        Text("Revision Series", style = MaterialTheme.typography.labelMedium)
                     }
                 }
 
@@ -772,6 +808,7 @@ fun AdminPdfUploadDialog(
                             if (isPyq) "PYQ" else "NOTES",
                             isFree,
                             examYear,
+                            selectedCategory,
                             b
                         )
                     }
@@ -805,11 +842,21 @@ fun AdminPdfUploadDialog(
 fun AdminEditPdfMetadataDialog(
     material: StudyMaterial,
     onDismiss: () -> Unit,
-    onSave: (title: String, description: String, priceInr: Long, published: Boolean, materialType: String, isFree: Boolean, examYear: String) -> Unit
+    onSave: (title: String, description: String, priceInr: Long, published: Boolean, materialType: String, isFree: Boolean, examYear: String, category: String) -> Unit
 ) {
     var title by remember { mutableStateOf(material.title) }
     var description by remember { mutableStateOf(material.description) }
-    var isPyq by remember { mutableStateOf(material.isPyq) }
+    var selectedCategory by remember {
+        mutableStateOf(
+            when {
+                material.isPyq -> "PYQ"
+                material.category.equals("SYLLABUS", ignoreCase = true) -> "SYLLABUS"
+                material.category.equals("REVISION_SERIES", ignoreCase = true) -> "REVISION_SERIES"
+                else -> "NOTES"
+            }
+        )
+    }
+    val isPyq = selectedCategory == "PYQ"
     var isFree by remember { mutableStateOf(material.isFreeAccess) }
     var examYear by remember { mutableStateOf(material.examYear) }
     var priceInput by remember { mutableStateOf(if (material.isFreeAccess) "0" else material.priceInr.toString()) }
@@ -823,12 +870,37 @@ fun AdminEditPdfMetadataDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                SwitchRow("Previous Year Paper (PYQ)", isPyq) { checked ->
-                    isPyq = checked
-                    if (checked) {
-                        isFree = true
-                        priceInput = "0"
-                    }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilterChip(
+                        selected = selectedCategory == "NOTES",
+                        onClick = { selectedCategory = "NOTES" },
+                        label = { Text("Notes") }
+                    )
+                    FilterChip(
+                        selected = selectedCategory == "PYQ",
+                        onClick = {
+                            selectedCategory = "PYQ"
+                            isFree = true
+                            priceInput = "0"
+                        },
+                        label = { Text("PYQ") }
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilterChip(
+                        selected = selectedCategory == "SYLLABUS",
+                        onClick = {
+                            selectedCategory = "SYLLABUS"
+                            isFree = true
+                            priceInput = "0"
+                        },
+                        label = { Text("BA Syllabus") }
+                    )
+                    FilterChip(
+                        selected = selectedCategory == "REVISION_SERIES",
+                        onClick = { selectedCategory = "REVISION_SERIES" },
+                        label = { Text("Revision Series") }
+                    )
                 }
                 SwitchRow("Completely FREE (₹0)", isFree) { checked ->
                     isFree = checked
@@ -855,7 +927,7 @@ fun AdminEditPdfMetadataDialog(
         confirmButton = {
             val price = if (isFree) 0L else (priceInput.toLongOrNull() ?: 0L)
             Button(
-                onClick = { onSave(title, description, price, published, if (isPyq) "PYQ" else "NOTES", isFree, examYear) },
+                onClick = { onSave(title, description, price, published, if (isPyq) "PYQ" else "NOTES", isFree, examYear, selectedCategory) },
                 enabled = title.trim().length >= 2 && (isFree || price >= 1L),
                 colors = ButtonDefaults.buttonColors(containerColor = RoyalBluePrimary, contentColor = PureWhite)
             ) { Text("Update") }

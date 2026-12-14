@@ -394,6 +394,11 @@ private fun GuestExplorerShell(
                     onOpenBaProgramme = { navController.navigate(Routes.PROGRAMME_BA) },
                     onOpenBscProgramme = { navController.navigate(Routes.PROGRAMME_BSC) },
                     onOpenFreePyqs = { navController.navigate(Routes.FREE_PYQS) },
+                    onOpenBaFreeLibrary = onRequestSignIn,
+                    onOpenBaSyllabus = { navController.navigate(Routes.BA_SYLLABUS) },
+                    onOpenImportantUpdates = { navController.navigate(Routes.IMPORTANT_UPDATES) },
+                    onOpenRevisionSeries = { navController.navigate(Routes.REVISION_SERIES) },
+                    onOpenMyPurchases = onRequestSignIn,
                     onOpenAuResults = { navController.navigate(Routes.AU_RESULTS) },
                     onOpenAppGuide = { navController.navigate(Routes.APP_GUIDE) },
                     onOpenMyLibrary = { navController.navigate(Routes.MY_LIBRARY) },
@@ -506,6 +511,50 @@ private fun GuestExplorerShell(
             }
             composable(Routes.AU_RESULTS) {
                 AllahabadUniversityResultsScreen(
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable(Routes.BA_SYLLABUS) {
+                BaSyllabusScreen(
+                    accessLevel = AccessLevel.GUEST,
+                    years = emptyList(),
+                    semesters = emptyList(),
+                    subjects = emptyList(),
+                    materials = emptyList(),
+                    ownedMaterialIds = emptySet(),
+                    onReadFreePdf = {},
+                    onOpenPaidMaterial = {},
+                    onSignIn = onRequestSignIn,
+                    onOpenAdminUploadSyllabus = onRequestSignIn,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable(Routes.IMPORTANT_UPDATES) {
+                ImportantUpdatesScreen(
+                    accessLevel = AccessLevel.GUEST,
+                    notificationsState = UiState.Success(emptyList()),
+                    unreadCount = 0,
+                    onMarkRead = {},
+                    onMarkAllRead = {},
+                    onOpenDestination = { _, _ -> },
+                    onOpenAuResults = { navController.navigate(Routes.AU_RESULTS) },
+                    onOpenAdminPublishUpdates = onRequestSignIn,
+                    onSignIn = onRequestSignIn,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable(Routes.REVISION_SERIES) {
+                RevisionSeriesScreen(
+                    accessLevel = AccessLevel.GUEST,
+                    years = emptyList(),
+                    subjects = emptyList(),
+                    materials = emptyList(),
+                    ownedMaterialIds = emptySet(),
+                    onReadPdf = {},
+                    onOpenMaterialDetails = {},
+                    onBrowseAllBaResources = { navController.navigate(Routes.PROGRAMME_BA) },
+                    onSignIn = onRequestSignIn,
+                    onOpenAdminUpload = onRequestSignIn,
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -990,6 +1039,9 @@ private fun VerifiedMainAppNavigation(
                     freeLibrarySubjectCount = enabledFreeLibSubjectCount,
                     freeLibraryMaterialCount = enabledFreeLibMaterialCount,
                     onOpenBaFreeLibrary = { navController.navigate(Routes.FREE_STUDY_LIBRARY) },
+                    onOpenBaSyllabus = { navController.navigate(Routes.BA_SYLLABUS) },
+                    onOpenImportantUpdates = { navController.navigate(Routes.IMPORTANT_UPDATES) },
+                    onOpenRevisionSeries = { navController.navigate(Routes.REVISION_SERIES) },
                     onOpenAuResults = { navController.navigate(Routes.AU_RESULTS) },
                     onOpenAppGuide = { navController.navigate(Routes.APP_GUIDE) },
                     onOpenMyLibrary = { navController.navigate(Routes.MY_LIBRARY) },
@@ -1439,6 +1491,73 @@ private fun VerifiedMainAppNavigation(
             // 22C. Official Allahabad University Results Portal
             composable(Routes.AU_RESULTS) {
                 AllahabadUniversityResultsScreen(
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 22D. BA Syllabus Directory (Allahabad University BA Only)
+            composable(Routes.BA_SYLLABUS) {
+                BaSyllabusScreen(
+                    accessLevel = accessLevel,
+                    years = years,
+                    semesters = semesters,
+                    subjects = subjects,
+                    materials = materials,
+                    ownedMaterialIds = ownedMaterialIds,
+                    onReadFreePdf = { mat -> navController.navigate(Routes.pdfReader(mat.id)) },
+                    onOpenPaidMaterial = { mat -> navController.navigate(Routes.pdfDetails(mat.id)) },
+                    onSignIn = {},
+                    onOpenAdminUploadSyllabus = { navController.navigate(Routes.SUPER_ADMIN_DASHBOARD) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 22E. Important Updates (Reusing Existing Notification & Admin Broadcast System)
+            composable(Routes.IMPORTANT_UPDATES) {
+                ImportantUpdatesScreen(
+                    accessLevel = accessLevel,
+                    notificationsState = myNotificationsState,
+                    unreadCount = unreadNotificationCount,
+                    onMarkRead = { notifId -> commViewModel.markNotificationRead(notifId) },
+                    onMarkAllRead = { list -> commViewModel.markAllNotificationsRead(list) },
+                    onOpenDestination = { destType, destId ->
+                        when (destType.uppercase()) {
+                            "PDF" -> if (destId.isNotBlank()) navController.navigate(Routes.pdfDetails(destId))
+                            "COURSE" -> when (destId.uppercase()) {
+                                "BA" -> navController.navigate(Routes.PROGRAMME_BA)
+                                "BSC" -> navController.navigate(Routes.PROGRAMME_BSC)
+                                "PYQ" -> navController.navigate(Routes.FREE_PYQS)
+                                else -> navController.navigate(Routes.UNIVERSITY_UOA)
+                            }
+                            "PAGE" -> when (destId.uppercase()) {
+                                "MY_PURCHASES" -> navController.navigate(Routes.MY_PURCHASES)
+                                "LIVE_CHAT" -> navController.navigate(Routes.LIVE_CHAT)
+                                "HOME" -> navController.popBackStack(Routes.HOME, false)
+                                else -> navController.navigate(Routes.MY_LIBRARY)
+                            }
+                            else -> Unit
+                        }
+                    },
+                    onOpenAuResults = { navController.navigate(Routes.AU_RESULTS) },
+                    onOpenAdminPublishUpdates = { navController.navigate(Routes.ADMIN_BROADCAST_NOTIFICATIONS) },
+                    onSignIn = {},
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 22F. BA Revision Series
+            composable(Routes.REVISION_SERIES) {
+                RevisionSeriesScreen(
+                    accessLevel = accessLevel,
+                    years = years,
+                    subjects = subjects,
+                    materials = materials,
+                    ownedMaterialIds = ownedMaterialIds,
+                    onReadPdf = { mat -> navController.navigate(Routes.pdfReader(mat.id)) },
+                    onOpenMaterialDetails = { mat -> navController.navigate(Routes.pdfDetails(mat.id)) },
+                    onBrowseAllBaResources = { navController.navigate(Routes.PROGRAMME_BA) },
+                    onSignIn = {},
+                    onOpenAdminUpload = { navController.navigate(Routes.SUPER_ADMIN_DASHBOARD) },
                     onBack = { navController.popBackStack() }
                 )
             }

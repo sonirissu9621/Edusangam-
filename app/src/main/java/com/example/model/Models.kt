@@ -165,6 +165,13 @@ data class StudyMaterial(
 ) {
     val effectiveProductId: String get() = productId.ifBlank { id }
     val isPyq: Boolean get() = materialType.equals("PYQ", ignoreCase = true)
+    val isSyllabus: Boolean
+        get() = category.equals("SYLLABUS", ignoreCase = true) ||
+            title.contains("syllabus", ignoreCase = true)
+    val isRevisionSeries: Boolean
+        get() = category.equals("REVISION_SERIES", ignoreCase = true) ||
+            title.contains("revision", ignoreCase = true) ||
+            title.contains("series", ignoreCase = true)
     val isFreeAccess: Boolean get() = isFree || priceInr <= 0L
 }
 

@@ -244,6 +244,7 @@ class AdminViewModel(
         materialType: String = "NOTES",
         isFree: Boolean = false,
         examYear: String = "",
+        category: String = "",
         onComplete: () -> Unit
     ) {
         if (activePdfUploadJob?.isActive == true) return
@@ -273,6 +274,7 @@ class AdminViewModel(
                     materialType = materialType,
                     isFree = isFree,
                     examYear = examYear,
+                    category = category,
                     onProgress = { doneSteps, totalSteps, statusText ->
                         val fraction = if (totalSteps > 0) {
                             (doneSteps.toFloat() / totalSteps.toFloat()).coerceIn(0f, 1f)
@@ -334,9 +336,10 @@ class AdminViewModel(
         published: Boolean,
         materialType: String = "NOTES",
         isFree: Boolean = false,
-        examYear: String = ""
+        examYear: String = "",
+        category: String = ""
     ) = runAdminTask("Study material updated.") {
-        repository.updateStudyMaterialMetadata(materialId, title, description, priceInr, published, materialType, isFree, examYear)
+        repository.updateStudyMaterialMetadata(materialId, title, description, priceInr, published, materialType, isFree, examYear, category)
     }
 
     fun deleteMaterial(materialId: String) = runAdminTask("Study material & private vault deleted.") {
