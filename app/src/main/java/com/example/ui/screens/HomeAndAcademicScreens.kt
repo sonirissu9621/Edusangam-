@@ -33,6 +33,8 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.SupportAgent
@@ -121,6 +123,8 @@ fun HomeDashboardScreen(
     freeLibrarySubjectCount: Int = 0,
     freeLibraryMaterialCount: Int = 0,
     onOpenBaFreeLibrary: () -> Unit = {},
+    onOpenAuResults: () -> Unit = {},
+    onOpenAppGuide: () -> Unit = {},
     onOpenMyLibrary: () -> Unit,
     onOpenComingSoon: () -> Unit,
     onOpenAbout: () -> Unit,
@@ -397,6 +401,123 @@ fun HomeDashboardScreen(
                         )
                     }
                     Icon(Icons.Default.ChevronRight, contentDescription = null, tint = PureWhite)
+                }
+            }
+        }
+
+        // Dedicated Allahabad University Results Section (Separate from paid materials)
+        item {
+            Card(
+                onClick = onOpenAuResults,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_au_results_card"),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                border = BorderStroke(1.3.dp, GoldPrimary.copy(alpha = 0.75f)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(RoyalBlueBannerBrush)
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(GoldPrimary.copy(alpha = 0.22f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Public,
+                            contentDescription = stringResource(R.string.home_au_results_title),
+                            tint = GoldLight
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        StatusPill(
+                            text = "OFFICIAL PORTAL • AU",
+                            containerColor = GoldPrimary,
+                            contentColor = NavyDeep
+                        )
+                        Text(
+                            text = stringResource(R.string.home_au_results_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = PureWhite,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = stringResource(R.string.home_au_results_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = PureWhite.copy(alpha = 0.9f)
+                        )
+                    }
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = GoldLight)
+                }
+            }
+        }
+
+        // App Guide / How to Use EduSangam Card (Reopens the 4-slide Story guide without logging out)
+        item {
+            Card(
+                onClick = onOpenAppGuide,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_app_guide_card"),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = PureWhite),
+                border = BorderStroke(1.dp, RoyalBluePrimary.copy(alpha = 0.35f)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(SkyBlueLight),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayCircleOutline,
+                            contentDescription = stringResource(R.string.home_app_guide_title),
+                            tint = RoyalBlueDeep
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        StatusPill(
+                            text = "APP GUIDE • 4 SLIDES",
+                            containerColor = GoldContainerLight,
+                            contentColor = GoldDark
+                        )
+                        Text(
+                            text = stringResource(R.string.home_app_guide_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = NavyDeep,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = stringResource(R.string.home_app_guide_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateTextSecondary
+                        )
+                    }
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = RoyalBluePrimary)
                 }
             }
         }

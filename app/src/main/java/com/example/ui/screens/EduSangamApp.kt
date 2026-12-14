@@ -63,6 +63,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.AuthManager
 import com.example.data.CommunicationRepository
@@ -71,6 +72,7 @@ import com.example.data.DeviceSecurityManager
 import com.example.data.EduSangamRepository
 import com.example.data.FreeLibraryRepository
 import com.example.data.NotificationChannelHelper
+import com.example.data.OnboardingStateStore
 import com.example.data.PdfAnnotationRepository
 import com.example.data.SessionPreferencesStore
 import com.example.model.AccessLevel
@@ -142,7 +144,11 @@ fun EduSangamApp(
         }.getOrNull()
     }
 
+    val onboardingStore = remember(context) { OnboardingStateStore(context) }
     var splashDone by remember { mutableStateOf(false) }
+    var showOnboardingOverlay by remember(onboardingStore) {
+        mutableStateOf(onboardingStore.shouldShowOnboarding())
+    }
     var unauthView by remember { mutableStateOf(UnauthView.LOGIN) }
     var currentUser by remember(resolvedAuth) { mutableStateOf(resolvedAuth?.currentUser) }
     var sessionNoticeMessage by remember { mutableStateOf<String?>(null) }
@@ -168,9 +174,11 @@ fun EduSangamApp(
         }
     )
 
-    // Attempt silent Google auto-sign-in once during Splash (never after a forced or manual sign-out)
-    LaunchedEffect(resolvedAuth) {
-        if (resolvedAuth != null && !suppressAutoSignIn && resolvedAuth.currentUser == null) {
+    // Attempt silent Google auto-sign-in once during Splash (never after a forced/manual sign-out
+    // and never while fresh-install pre-login onboarding is pending so new/reinstalled users always
+    // see onboarding before login).
+    LaunchedEffect(resolvedAuth, showOnboardingOverlay) {
+        if (resolvedAuth != null && !suppressAutoSignIn && !showOnboardingOverlay && resolvedAuth.currentUser == null) {
             AuthManager.attemptAutoSignIn(
                 context = context,
                 onAuthSuccess = { currentUser = resolvedAuth.currentUser },
@@ -212,6 +220,29 @@ fun EduSangamApp(
                 .fillMaxSize()
                 .background(RoyalBlueBannerBrush)
                 .testTag("mandatory_update_blocker")
+        )
+        AppUpdateDialogHost(updateViewModel = appUpdateViewModel)
+        return
+    }
+
+    // Persistent, installation- & version-based 4-slide full-screen onboarding:
+    // - Shows before Login on first install or reinstall.
+    // - Shows once on future app updates that bump OnboardingConfig.CURRENT_ONBOARDING_VERSION
+    //   without logging out existing users or affecting purchases/sessions.
+    if (showOnboardingOverlay) {
+        val onboardingMode = if (currentUser == null) {
+            OnboardingMode.PRE_LOGIN
+        } else {
+            OnboardingMode.VERSION_UPDATE
+        }
+        val completeOnboarding: () -> Unit = {
+            onboardingStore.markOnboardingCompleted(appVersionCode = BuildConfig.VERSION_CODE)
+            showOnboardingOverlay = false
+        }
+        OnboardingStoryScreen(
+            mode = onboardingMode,
+            onFinish = completeOnboarding,
+            onSkip = completeOnboarding
         )
         AppUpdateDialogHost(updateViewModel = appUpdateViewModel)
         return
@@ -319,8 +350,10 @@ private fun GuestExplorerShell(
         )
     }
 
+    val showGuestChromeNav = currentRoute != Routes.APP_GUIDE && currentRoute != Routes.AU_RESULTS
+
     AdaptiveShellScaffold(
-        destinations = destinations,
+        destinations = if (showGuestChromeNav) destinations else emptyList(),
         currentRoute = currentRoute,
         onNavigateTab = { route ->
             if (route == Routes.HOME) {
@@ -361,6 +394,8 @@ private fun GuestExplorerShell(
                     onOpenBaProgramme = { navController.navigate(Routes.PROGRAMME_BA) },
                     onOpenBscProgramme = { navController.navigate(Routes.PROGRAMME_BSC) },
                     onOpenFreePyqs = { navController.navigate(Routes.FREE_PYQS) },
+                    onOpenAuResults = { navController.navigate(Routes.AU_RESULTS) },
+                    onOpenAppGuide = { navController.navigate(Routes.APP_GUIDE) },
                     onOpenMyLibrary = { navController.navigate(Routes.MY_LIBRARY) },
                     onOpenComingSoon = { navController.navigate(Routes.COMING_SOON) },
                     onOpenAbout = { navController.navigate(Routes.ABOUT) },
@@ -459,6 +494,18 @@ private fun GuestExplorerShell(
             composable(Routes.CONTACT_SUPPORT) {
                 ContactSupportScreen(
                     isSignedIn = false,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable(Routes.APP_GUIDE) {
+                OnboardingStoryScreen(
+                    mode = OnboardingMode.HOME_GUIDE,
+                    onFinish = { navController.popBackStack() },
+                    onSkip = { navController.popBackStack() }
+                )
+            }
+            composable(Routes.AU_RESULTS) {
+                AllahabadUniversityResultsScreen(
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -845,6 +892,8 @@ private fun VerifiedMainAppNavigation(
         !currentRoute.startsWith("pdf_reader/") &&
         !currentRoute.startsWith("free_library_pdf_reader/") &&
         currentRoute != Routes.LIVE_CHAT &&
+        currentRoute != Routes.APP_GUIDE &&
+        currentRoute != Routes.AU_RESULTS &&
         !currentRoute.startsWith("admin_chat_thread/")
 
     // Floating Live Chat Support button visible across Student screens
@@ -853,7 +902,9 @@ private fun VerifiedMainAppNavigation(
         !currentRoute.startsWith("free_library_pdf_reader/") &&
         !currentRoute.startsWith("super_admin") &&
         !currentRoute.startsWith("admin_") &&
-        currentRoute != Routes.LIVE_CHAT
+        currentRoute != Routes.LIVE_CHAT &&
+        currentRoute != Routes.APP_GUIDE &&
+        currentRoute != Routes.AU_RESULTS
 
     val openYearOrSingleTerm: (String, String) -> Unit = { progId, yearId ->
         val visibleTerms = semesters.filter { it.academicYearId == yearId && it.visible }
@@ -939,6 +990,8 @@ private fun VerifiedMainAppNavigation(
                     freeLibrarySubjectCount = enabledFreeLibSubjectCount,
                     freeLibraryMaterialCount = enabledFreeLibMaterialCount,
                     onOpenBaFreeLibrary = { navController.navigate(Routes.FREE_STUDY_LIBRARY) },
+                    onOpenAuResults = { navController.navigate(Routes.AU_RESULTS) },
+                    onOpenAppGuide = { navController.navigate(Routes.APP_GUIDE) },
                     onOpenMyLibrary = { navController.navigate(Routes.MY_LIBRARY) },
                     onOpenComingSoon = { navController.navigate(Routes.COMING_SOON) },
                     onOpenAbout = { navController.navigate(Routes.ABOUT) },
@@ -1370,6 +1423,22 @@ private fun VerifiedMainAppNavigation(
                     onEditSupportConfig = if (isSuperAdmin && adminViewModel != null) {
                         { showInlineSupportEdit = true }
                     } else null,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            // 22B. App Guide (Reopens the exact 4 onboarding slides without logging out or resetting state)
+            composable(Routes.APP_GUIDE) {
+                OnboardingStoryScreen(
+                    mode = OnboardingMode.HOME_GUIDE,
+                    onFinish = { navController.popBackStack() },
+                    onSkip = { navController.popBackStack() }
+                )
+            }
+
+            // 22C. Official Allahabad University Results Portal
+            composable(Routes.AU_RESULTS) {
+                AllahabadUniversityResultsScreen(
                     onBack = { navController.popBackStack() }
                 )
             }

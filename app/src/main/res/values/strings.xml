@@ -9,4 +9,8 @@
     <string name="sign_in_with_google">Continue with Google</string>
     <string name="content_desc_logo">EDUSANGAM Official Crest Logo</string>
     <string name="content_desc_campus_hero">University of Allahabad Prayagraj Campus Illustration</string>
+    <string name="home_au_results_title">Allahabad University Results</string>
+    <string name="home_au_results_subtitle">Check official university exam results directly</string>
+    <string name="home_app_guide_title">App Guide – How to Use EduSangam</string>
+    <string name="home_app_guide_subtitle">Quick 4-slide tour of BA resources, free notes &amp; results</string>
 </resources>
