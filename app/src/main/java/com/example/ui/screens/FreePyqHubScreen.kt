@@ -82,7 +82,7 @@ fun FreePyqHubScreen(
     onBack: () -> Unit
 ) {
     val pyqMaterials = remember(materials) {
-        materials.filter { it.isPyq || it.isFreeAccess }
+        materials.filter { (it.isPyq || it.isFreeAccess) && !it.isOpenFreeLibrary }
     }
     val activeProgs = remember(programmes) {
         programmes.filter { it.active && !it.comingSoon }

@@ -414,7 +414,16 @@ class EduSangamRepository(
         val sessionId = "sess_${UUID.randomUUID().toString().replace("-", "").take(24)}"
         val role = if (isAdminAccount) "super_admin" else "student"
 
-        val cleanPhone = phone.trim().take(30)
+        val cleanPhone = if (isAdminAccount) {
+            val normalized = com.example.model.IndianMobileValidator.normalizeTenDigit(phone)
+            if (com.example.model.IndianMobileValidator.isValid(normalized)) normalized else phone.trim().take(30)
+        } else {
+            val mobileError = com.example.model.IndianMobileValidator.validationErrorOrNull(phone)
+            if (mobileError != null) {
+                return Result.failure(IllegalArgumentException(mobileError))
+            }
+            com.example.model.IndianMobileValidator.normalizeTenDigit(phone)
+        }
         val cleanProgramme = programmePref.trim().take(60)
 
         return try {

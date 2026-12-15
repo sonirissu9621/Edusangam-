@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material3.AlertDialog
@@ -63,6 +64,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -73,6 +77,7 @@ import com.example.data.PdfAnnotationGeometry
 import com.example.model.AnnotationSyncStatus
 import com.example.model.AnnotationToolMode
 import com.example.model.HighlightColor
+import com.example.model.NormalizedPoint
 import com.example.model.NormalizedRect
 import com.example.model.PdfHighlightAnnotation
 import com.example.ui.theme.BlueBorderSoft
@@ -104,7 +109,8 @@ fun PdfHighlightsCanvas(
     previewRect: NormalizedRect?,
     previewColor: HighlightColor,
     isEraserActive: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    activePenPoints: List<NormalizedPoint> = emptyList()
 ) {
     Canvas(modifier = modifier.fillMaxSize()) {
         val pageBounds = PdfAnnotationGeometry.computeFittedPageBounds(
@@ -117,8 +123,40 @@ fun PdfHighlightsCanvas(
 
         val corner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
         val strokeWidth = 1.dp.toPx()
+        val penWidthPx = (pageBounds.width * 0.0052f).coerceIn(2.2.dp.toPx(), 4.8.dp.toPx())
 
+        fun buildSmoothPenPath(points: List<NormalizedPoint>): Path {
+            val path = Path()
+            if (points.isEmpty()) return path
+            val firstX = pageBounds.left + points[0].x * pageBounds.width
+            val firstY = pageBounds.top + points[0].y * pageBounds.height
+            path.moveTo(firstX, firstY)
+            if (points.size == 1) {
+                path.lineTo(firstX + 0.5f, firstY + 0.5f)
+                return path
+            }
+            for (i in 1 until points.size) {
+                val prevX = pageBounds.left + points[i - 1].x * pageBounds.width
+                val prevY = pageBounds.top + points[i - 1].y * pageBounds.height
+                val currX = pageBounds.left + points[i].x * pageBounds.width
+                val currY = pageBounds.top + points[i].y * pageBounds.height
+                val midX = (prevX + currX) / 2f
+                val midY = (prevY + currY) / 2f
+                if (i == 1) {
+                    path.lineTo(midX, midY)
+                } else {
+                    path.quadraticTo(prevX, prevY, midX, midY)
+                }
+            }
+            val lastX = pageBounds.left + points.last().x * pageBounds.width
+            val lastY = pageBounds.top + points.last().y * pageBounds.height
+            path.lineTo(lastX, lastY)
+            return path
+        }
+
+        // Layer 1: Rectangular highlights
         annotations.forEach { ann ->
+            if (ann.isPenStroke) return@forEach
             val rect = ann.toNormalizedRect()
             val colorDef = ann.resolvedColor()
             val topLeft = Offset(
@@ -154,6 +192,36 @@ fun PdfHighlightsCanvas(
             }
         }
 
+        // Layer 2: Saved freehand pen underline strokes
+        annotations.forEach { ann ->
+            if (!ann.isPenStroke) return@forEach
+            val pts = PdfAnnotationGeometry.decodeStrokePoints(ann.strokePath)
+            if (pts.size < 2) return@forEach
+            val path = buildSmoothPenPath(pts)
+            val colorDef = ann.resolvedColor()
+            if (isEraserActive) {
+                drawPath(
+                    path = path,
+                    color = ErrorCrimson.copy(alpha = 0.28f),
+                    style = Stroke(
+                        width = penWidthPx + 4.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round
+                    )
+                )
+            }
+            drawPath(
+                path = path,
+                color = Color(colorDef.penStrokeColorLong),
+                style = Stroke(
+                    width = penWidthPx,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
+            )
+        }
+
+        // Layer 3: Live drag highlight preview
         if (previewRect != null) {
             val topLeft = Offset(
                 x = pageBounds.left + previewRect.left * pageBounds.width,
@@ -175,6 +243,20 @@ fun PdfHighlightsCanvas(
                 size = rectSize,
                 cornerRadius = corner,
                 style = Stroke(width = 1.5.dp.toPx())
+            )
+        }
+
+        // Layer 4: Live freehand pen stroke preview while finger is dragging
+        if (activePenPoints.size >= 2) {
+            val livePath = buildSmoothPenPath(activePenPoints)
+            drawPath(
+                path = livePath,
+                color = Color(previewColor.penStrokeColorLong),
+                style = Stroke(
+                    width = penWidthPx,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
             )
         }
     }
@@ -266,14 +348,14 @@ fun PdfFloatingAnnotationToolbar(
                 shadowElevation = 8.dp,
                 border = BorderStroke(1.dp, borderColor),
                 modifier = Modifier
-                    .widthIn(min = 250.dp, max = 336.dp)
+                    .widthIn(min = 280.dp, max = 356.dp)
                     .testTag("annotation_floating_toolbar")
             ) {
                 Column(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    // Row 1: Mode buttons + Close
+                    // Row 1: Mode buttons (Read, Highlight, Pen, Erase) + Close
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -304,12 +386,22 @@ fun PdfFloatingAnnotationToolbar(
                                 onClick = { onSetToolMode(AnnotationToolMode.HIGHLIGHT) }
                             )
                             ModePillButton(
+                                selected = uiState.toolMode == AnnotationToolMode.PEN,
+                                activeColor = RoyalBlueDeep,
+                                isDarkSurface = isDarkSurface,
+                                icon = Icons.Default.Edit,
+                                label = "Pen",
+                                contentDescription = "Activate freehand underline pen tool",
+                                testTag = "annotation_mode_pen",
+                                onClick = { onSetToolMode(AnnotationToolMode.PEN) }
+                            )
+                            ModePillButton(
                                 selected = uiState.toolMode == AnnotationToolMode.ERASE,
                                 activeColor = ErrorCrimson,
                                 isDarkSurface = isDarkSurface,
                                 icon = Icons.Default.AutoFixNormal,
                                 label = "Erase",
-                                contentDescription = "Activate highlight eraser tool",
+                                contentDescription = "Activate highlight and pen eraser tool",
                                 testTag = "annotation_mode_eraser",
                                 onClick = { onSetToolMode(AnnotationToolMode.ERASE) }
                             )
@@ -318,19 +410,19 @@ fun PdfFloatingAnnotationToolbar(
                         IconButton(
                             onClick = onToggleExpanded,
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(34.dp)
                                 .testTag("annotation_toolbar_collapse")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
-                                contentDescription = "Close highlight toolbar",
+                                contentDescription = "Close annotation toolbar",
                                 tint = secondaryTextColor,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
                     }
 
-                    // Row 2: 4 Highlight Colors (Yellow, Green, Pink, Blue) + Undo / Redo / Clear All
+                    // Row 2: 4 Colors (Yellow, Green, Pink, Blue) for Highlight & Pen + Undo / Redo / Clear All
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -342,12 +434,18 @@ fun PdfFloatingAnnotationToolbar(
                         ) {
                             HighlightColor.entries.forEach { color ->
                                 val isSelected = uiState.selectedColor == color &&
-                                    uiState.toolMode == AnnotationToolMode.HIGHLIGHT
+                                    (uiState.toolMode == AnnotationToolMode.HIGHLIGHT ||
+                                        uiState.toolMode == AnnotationToolMode.PEN)
+                                val swatchBg = if (uiState.toolMode == AnnotationToolMode.PEN) {
+                                    Color(color.penStrokeColorLong)
+                                } else {
+                                    Color(color.swatchColorLong)
+                                }
                                 Box(
                                     modifier = Modifier
                                         .size(34.dp)
                                         .clip(CircleShape)
-                                        .background(Color(color.swatchColorLong))
+                                        .background(swatchBg)
                                         .border(
                                             width = if (isSelected) 2.5.dp else 1.dp,
                                             color = if (isSelected) {
@@ -438,7 +536,8 @@ fun PdfFloatingAnnotationToolbar(
                         Text(
                             text = when (uiState.toolMode) {
                                 AnnotationToolMode.HIGHLIGHT -> "Drag over text • 2 fingers to zoom"
-                                AnnotationToolMode.ERASE -> "Tap or swipe highlight to erase"
+                                AnnotationToolMode.PEN -> "Draw freehand underline • 2 fingers to zoom"
+                                AnnotationToolMode.ERASE -> "Tap or swipe highlight / pen stroke"
                                 AnnotationToolMode.READ -> "Tap a highlight to edit or add note"
                             },
                             style = MaterialTheme.typography.labelSmall,
@@ -488,9 +587,9 @@ private fun ModePillButton(
         modifier = Modifier.testTag(testTag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Icon(
                 imageVector = icon,
@@ -703,14 +802,14 @@ fun ClearAllAnnotationsDialog(
         },
         title = {
             Text(
-                text = "Clear All Highlights?",
+                text = "Clear All Annotations?",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
         },
         text = {
             Text(
-                text = "This removes all of your personal highlights and annotations from \"${pdfTitle.ifBlank { "this PDF" }}\". The original PDF file and your highlights on other PDFs will not be affected.",
+                text = "This removes all of your personal highlights and pen strokes from \"${pdfTitle.ifBlank { "this PDF" }}\". The original PDF file and your annotations on other PDFs will not be affected.",
                 style = MaterialTheme.typography.bodyMedium
             )
         },

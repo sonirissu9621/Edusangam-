@@ -7,42 +7,47 @@ import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 
 /**
- * Supported highlight palette matching Firestore `isValidPdfAnnotation` enum values.
+ * Supported highlight & pen palette matching Firestore `isValidPdfAnnotation` enum values.
  */
 enum class HighlightColor(
     val firestoreValue: String,
     val label: String,
     val swatchColorLong: Long,
     val fillColorLong: Long,
-    val borderColorLong: Long
+    val borderColorLong: Long,
+    val penStrokeColorLong: Long
 ) {
     YELLOW(
         firestoreValue = "YELLOW",
         label = "Yellow",
         swatchColorLong = 0xFFFACC15,
         fillColorLong = 0x66FDE047,
-        borderColorLong = 0xB3CA8A04
+        borderColorLong = 0xB3CA8A04,
+        penStrokeColorLong = 0xFFEAB308
     ),
     GREEN(
         firestoreValue = "GREEN",
         label = "Green",
         swatchColorLong = 0xFF4ADE80,
         fillColorLong = 0x5C4ADE80,
-        borderColorLong = 0xB315803D
+        borderColorLong = 0xB315803D,
+        penStrokeColorLong = 0xFF16A34A
     ),
     PINK(
         firestoreValue = "PINK",
         label = "Pink",
         swatchColorLong = 0xFFF472B6,
         fillColorLong = 0x5CF472B6,
-        borderColorLong = 0xB3BE185D
+        borderColorLong = 0xB3BE185D,
+        penStrokeColorLong = 0xFFDB2777
     ),
     BLUE(
         firestoreValue = "BLUE",
         label = "Blue",
         swatchColorLong = 0xFF60A5FA,
         fillColorLong = 0x5C60A5FA,
-        borderColorLong = 0xB31D4ED8
+        borderColorLong = 0xB31D4ED8,
+        penStrokeColorLong = 0xFF2563EB
     );
 
     companion object {
@@ -55,14 +60,40 @@ enum class HighlightColor(
 }
 
 /**
+ * Distinguishes rectangular text highlights from freehand pen underline strokes
+ * inside the same per-user Firestore annotation collection.
+ */
+enum class AnnotationKind(val firestoreValue: String) {
+    HIGHLIGHT("HIGHLIGHT"),
+    PEN("PEN");
+
+    companion object {
+        fun fromFirestore(raw: String?): AnnotationKind {
+            if (raw.isNullOrBlank()) return HIGHLIGHT
+            return entries.firstOrNull { it.firestoreValue.equals(raw.trim(), ignoreCase = true) }
+                ?: HIGHLIGHT
+        }
+    }
+}
+
+/**
  * Active interaction mode inside the existing Secure PDF Reader.
  * READ is default so normal reading, pinch-zoom, pan, and HUD behavior remain completely unchanged.
  */
 enum class AnnotationToolMode {
     READ,
     HIGHLIGHT,
+    PEN,
     ERASE
 }
+
+/**
+ * Resolution-independent normalized point in PDF page space [0f..1f].
+ */
+data class NormalizedPoint(
+    val x: Float,
+    val y: Float
+)
 
 /**
  * Resolution-independent normalized rectangle in PDF page space [0f..1f].
@@ -78,7 +109,7 @@ data class NormalizedRect(
 }
 
 /**
- * Private per-user PDF highlight document stored under:
+ * Private per-user PDF annotation document (highlight OR freehand pen stroke) stored under:
  * `/users/{userId}/pdf_annotations/{pdfId}/items/{annotationId}`
  */
 @Keep
@@ -94,11 +125,18 @@ data class PdfHighlightAnnotation(
     val right: Double = 0.0,
     val bottom: Double = 0.0,
     val selectedText: String = "",
+    val kind: String = AnnotationKind.HIGHLIGHT.firestoreValue,
+    val strokePath: String = "",
     val clientHash: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun resolvedColor(): HighlightColor = HighlightColor.fromFirestore(color)
+
+    fun resolvedKind(): AnnotationKind = AnnotationKind.fromFirestore(kind)
+
+    val isPenStroke: Boolean
+        get() = resolvedKind() == AnnotationKind.PEN && strokePath.isNotBlank()
 
     fun toNormalizedRect(): NormalizedRect = NormalizedRect(
         left = left.toFloat().coerceIn(0f, 0.999f),

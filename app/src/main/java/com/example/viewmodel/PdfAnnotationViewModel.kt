@@ -8,9 +8,11 @@ import com.example.data.HistoryDelta
 import com.example.data.PdfAnnotationGeometry
 import com.example.data.PdfAnnotationRepository
 import com.example.data.PendingAnnotationSyncQueue
+import com.example.model.AnnotationKind
 import com.example.model.AnnotationSyncStatus
 import com.example.model.AnnotationToolMode
 import com.example.model.HighlightColor
+import com.example.model.NormalizedPoint
 import com.example.model.NormalizedRect
 import com.example.model.PdfHighlightAnnotation
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -238,9 +240,14 @@ class PdfAnnotationViewModel(
 
     fun selectColor(color: HighlightColor) {
         _uiState.update { state ->
+            val nextMode = if (state.toolMode == AnnotationToolMode.PEN) {
+                AnnotationToolMode.PEN
+            } else {
+                AnnotationToolMode.HIGHLIGHT
+            }
             state.copy(
                 selectedColor = color,
-                toolMode = AnnotationToolMode.HIGHLIGHT,
+                toolMode = nextMode,
                 toolbarExpanded = true
             )
         }
@@ -272,6 +279,8 @@ class PdfAnnotationViewModel(
             right = rect.right.toDouble(),
             bottom = rect.bottom.toDouble(),
             selectedText = cleanText,
+            kind = AnnotationKind.HIGHLIGHT.firestoreValue,
+            strokePath = "",
             clientHash = hash
         )
 
@@ -287,7 +296,51 @@ class PdfAnnotationViewModel(
     }
 
     /**
-     * Removes a single highlight via the Eraser tool (or highlight inspector delete action).
+     * Adds a new freehand pen stroke on [pageNumber] inside the existing per-user annotation storage.
+     * Simplifies points with Douglas-Peucker so strokes remain crisp and lightweight in Firestore.
+     */
+    fun addPenStroke(
+        pageNumber: Int,
+        rawPoints: List<NormalizedPoint>
+    ): Boolean {
+        val pdfId = activePdfId
+        if (pdfId.isBlank() || userId.isBlank() || rawPoints.size < 2) return false
+
+        val simplified = PdfAnnotationGeometry.simplifyStrokePoints(rawPoints)
+        val bounds = PdfAnnotationGeometry.computeStrokeBounds(simplified) ?: return false
+        val encodedPath = PdfAnnotationGeometry.encodeStrokePoints(simplified)
+        if (encodedPath.isBlank()) return false
+
+        val color = _uiState.value.selectedColor
+        val hash = PdfAnnotationGeometry.computePenStrokeHash(pageNumber, encodedPath, color)
+        val candidate = PdfHighlightAnnotation(
+            id = "pen_${UUID.randomUUID().toString().replace("-", "").take(20)}",
+            userId = userId,
+            pdfId = pdfId,
+            pageNumber = pageNumber,
+            color = color.firestoreValue,
+            left = bounds.left.toDouble(),
+            top = bounds.top.toDouble(),
+            right = bounds.right.toDouble(),
+            bottom = bounds.bottom.toDouble(),
+            selectedText = "",
+            kind = AnnotationKind.PEN.firestoreValue,
+            strokePath = encodedPath,
+            clientHash = hash
+        )
+
+        val existingOnPage = _uiState.value.annotationsByPage[pageNumber].orEmpty()
+        if (PdfAnnotationGeometry.isDuplicateHighlight(candidate, existingOnPage)) {
+            return false
+        }
+
+        historyManager.record(AnnotationCommand.Add(candidate))
+        applyDeltaLocallyAndEnqueue(HistoryDelta(upserts = listOf(candidate)))
+        return true
+    }
+
+    /**
+     * Removes a single highlight or pen stroke via the Eraser tool (or inspector delete action).
      */
     fun eraseHighlight(annotation: PdfHighlightAnnotation) {
         if (activePdfId.isBlank() || annotation.id.isBlank()) return
@@ -364,7 +417,7 @@ class PdfAnnotationViewModel(
                 _uiState.update {
                     it.copy(
                         syncStatus = AnnotationSyncStatus.Saved,
-                        userNotice = "No highlights to clear on this PDF."
+                        userNotice = "No annotations to clear on this PDF."
                     )
                 }
                 return@launch
@@ -376,7 +429,7 @@ class PdfAnnotationViewModel(
                 immediateFlush = true
             )
             _uiState.update {
-                it.copy(userNotice = "Cleared ${allToRemove.size} highlight${if (allToRemove.size == 1) "" else "s"} from this PDF.")
+                it.copy(userNotice = "Cleared ${allToRemove.size} annotation${if (allToRemove.size == 1) "" else "s"} from this PDF.")
             }
         }
     }

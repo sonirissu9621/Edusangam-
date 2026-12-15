@@ -40,11 +40,12 @@ object Routes {
     const val FREE_LIBRARY_SUBJECT = "free_library_subject/{subjectId}"
     const val FREE_LIBRARY_PDF_READER = "free_library_pdf_reader/{materialId}"
 
-    // 19C: App Guide (4-Slide Story Replay), Official AU Results, BA Syllabus, Important Updates & Revision Series
+    // 19C: App Guide (4-Slide Story Replay), Official AU Results, BA Syllabus, Important Updates & Flat Free Library
     const val APP_GUIDE = "app_guide"
     const val AU_RESULTS = "au_results"
     const val BA_SYLLABUS = "ba_syllabus"
     const val IMPORTANT_UPDATES = "important_updates"
+    const val OPEN_FREE_LIBRARY = "open_free_library"
     const val REVISION_SERIES = "revision_series"
 
     // 24–26: Super Admin Owner Console, Broadcast Notifications & Chat Thread

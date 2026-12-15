@@ -273,16 +273,33 @@ class PdfAnnotationRepository(
 
             val safePage = annotation.pageNumber.coerceIn(0, 10_000)
             val safeColor = HighlightColor.fromFirestore(annotation.color)
+            val safeKind = annotation.resolvedKind()
+            val safeStrokePath = if (safeKind == com.example.model.AnnotationKind.PEN) {
+                annotation.strokePath.trim().take(8_000)
+            } else {
+                ""
+            }
+            if (safeKind == com.example.model.AnnotationKind.PEN && safeStrokePath.isBlank()) {
+                return null
+            }
             val safeText = annotation.selectedText.trim().take(500)
             val safeHash = annotation.clientHash
                 .trim()
                 .take(128)
                 .ifBlank {
-                    PdfAnnotationGeometry.computeClientHash(
-                        pageNumber = safePage,
-                        rect = annotation.toNormalizedRect(),
-                        color = safeColor
-                    )
+                    if (safeKind == com.example.model.AnnotationKind.PEN) {
+                        PdfAnnotationGeometry.computePenStrokeHash(
+                            pageNumber = safePage,
+                            strokePath = safeStrokePath,
+                            color = safeColor
+                        )
+                    } else {
+                        PdfAnnotationGeometry.computeClientHash(
+                            pageNumber = safePage,
+                            rect = annotation.toNormalizedRect(),
+                            color = safeColor
+                        )
+                    }
                 }
             val finalHash = if (safeHash.length < 4) "h_$safeHash" else safeHash
 
@@ -296,6 +313,8 @@ class PdfAnnotationRepository(
                 right = right,
                 bottom = bottom,
                 selectedText = safeText,
+                kind = safeKind.firestoreValue,
+                strokePath = safeStrokePath,
                 clientHash = finalHash
             )
         }
@@ -315,6 +334,8 @@ class PdfAnnotationRepository(
                 "right" to annotation.right,
                 "bottom" to annotation.bottom,
                 "selectedText" to annotation.selectedText.takeIf { it.isNotBlank() },
+                "kind" to annotation.resolvedKind().firestoreValue,
+                "strokePath" to annotation.strokePath.takeIf { it.isNotBlank() },
                 "clientHash" to annotation.clientHash,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -327,16 +348,21 @@ class PdfAnnotationRepository(
          * Exact `allow update` payload modifying ONLY allowlisted mutable keys while preserving
          * immutable `userId`, `pdfId`, `pageNumber`, and `createdAt`.
          */
-        fun buildUpdatePayload(annotation: PdfHighlightAnnotation): Map<String, Any> =
-            linkedMapOf(
+        fun buildUpdatePayload(annotation: PdfHighlightAnnotation): Map<String, Any> {
+            val map = linkedMapOf<String, Any?>(
                 "color" to annotation.color,
                 "left" to annotation.left,
                 "top" to annotation.top,
                 "right" to annotation.right,
                 "bottom" to annotation.bottom,
                 "selectedText" to annotation.selectedText,
+                "kind" to annotation.resolvedKind().firestoreValue,
+                "strokePath" to annotation.strokePath.takeIf { it.isNotBlank() },
                 "clientHash" to annotation.clientHash,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            @Suppress("UNCHECKED_CAST")
+            return map.filterValues { it != null } as Map<String, Any>
+        }
     }
 }

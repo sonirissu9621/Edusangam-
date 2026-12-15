@@ -170,7 +170,7 @@ fun SuperAdminDashboardScreen(
 
     var selectedTab by remember { mutableIntStateOf(0) }
     val chatTabTitle = if (unreadChatCount > 0) "Live Chat ($unreadChatCount)" else "Live Chat"
-    val tabs = listOf("Overview", "Academic CMS", "PDF Vault", "Free Library", "Payments", chatTabTitle, "Users & Security")
+    val tabs = listOf("Overview", "Academic CMS", "PDF Vault", "Free Revision", "Free Library", "Payments", chatTabTitle, "Users & Security")
 
     // Modal state holders
     var showUnivDialog by remember { mutableStateOf(false) }
@@ -410,8 +410,8 @@ fun SuperAdminDashboardScreen(
                     universitiesCount = universities.size,
                     programmesCount = programmes.size,
                     subjectsCount = subjects.size,
-                    materialsCount = materials.count { !it.isPyq },
-                    pyqCount = materials.count { it.isPyq || it.isFreeAccess },
+                    materialsCount = materials.count { !it.isPyq && !it.isOpenFreeLibrary },
+                    pyqCount = materials.count { (it.isPyq || it.isFreeAccess) && !it.isOpenFreeLibrary },
                     usersCount = users.size,
                     pendingPaymentsCount = transactions.count { it.status == "PENDING" || it.status == "VERIFICATION_SUBMITTED" },
                     activeSessionsCount = users.count { it.hasActiveSession },
@@ -467,7 +467,7 @@ fun SuperAdminDashboardScreen(
                 )
 
                 2 -> AdminPdfVaultTab(
-                    materials = materials,
+                    materials = materials.filterNot { it.isOpenFreeLibrary },
                     subjects = subjects,
                     programmes = programmes,
                     years = years,
@@ -490,7 +490,14 @@ fun SuperAdminDashboardScreen(
                     )
                 }
 
-                4 -> AdminPaymentsTab(
+                4 -> AdminOpenFreeLibraryTab(
+                    materials = materials,
+                    actionState = actionState,
+                    adminViewModel = adminViewModel,
+                    onPreviewPdf = onPreviewPdfInReader
+                )
+
+                5 -> AdminPaymentsTab(
                     transactions = transactions,
                     users = users,
                     gatewayConfig = gatewayConfig,
@@ -499,7 +506,7 @@ fun SuperAdminDashboardScreen(
                     onReject = { adminViewModel.rejectTransaction(it.id, "Payment reference could not be verified.") }
                 )
 
-                5 -> AdminLiveChatInboxTab(
+                6 -> AdminLiveChatInboxTab(
                     threadsState = chatThreadsState,
                     adminPresence = adminPresence,
                     totalUnreadCount = unreadChatCount,
@@ -507,7 +514,7 @@ fun SuperAdminDashboardScreen(
                     onOpenThread = onOpenChatThread
                 )
 
-                6 -> AdminUsersSecurityTab(
+                7 -> AdminUsersSecurityTab(
                     users = users,
                     resetRequests = resetRequests,
                     securityLogs = securityLogs,

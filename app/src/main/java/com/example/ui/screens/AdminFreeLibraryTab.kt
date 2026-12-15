@@ -248,13 +248,13 @@ fun AdminFreeLibraryTab(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Free Study Material Library",
+                                text = "Free Revision Series (BA)",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = PureWhite,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "BA – All Semesters • Separate from Paid Catalog",
+                                text = "BA – All Semesters • Subject-Wise Free Resources",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = PureWhite.copy(alpha = 0.88f)
                             )

@@ -494,7 +494,8 @@ service cloud.firestore {
         data.keys().hasOnly([
           'userId', 'pdfId', 'pageNumber', 'color',
           'left', 'top', 'right', 'bottom',
-          'selectedText', 'clientHash', 'createdAt', 'updatedAt'
+          'selectedText', 'kind', 'strokePath',
+          'clientHash', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.userId) &&
         isValidId(data.pdfId) &&
@@ -505,6 +506,8 @@ service cloud.firestore {
         data.right is number && data.right > data.left && data.right <= 1 &&
         data.bottom is number && data.bottom > data.top && data.bottom <= 1 &&
         isOptionalString(data, 'selectedText', 500) &&
+        (!('kind' in data) || data.kind in ['HIGHLIGHT', 'PEN']) &&
+        isOptionalString(data, 'strokePath', 8000) &&
         data.clientHash is string && data.clientHash.size() >= 4 && data.clientHash.size() <= 128 &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
@@ -688,7 +691,7 @@ service cloud.firestore {
           incoming().pageNumber == existing().pageNumber &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'color', 'left', 'top', 'right', 'bottom', 'selectedText', 'clientHash', 'updatedAt'
+            'color', 'left', 'top', 'right', 'bottom', 'selectedText', 'kind', 'strokePath', 'clientHash', 'updatedAt'
           ]);
         allow delete: if isSignedIn() && isValidId(userId) && isValidId(pdfId) && isValidId(annotationId) && isOwner(userId);
       }
@@ -847,6 +850,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && (resource.data.published == true || isAdmin());
       allow create: if isAdmin() && isValidId(materialId) && isValidStudyMaterial(incoming()) && (
         incoming().subjectId == 'general_pyq' ||
+        incoming().subjectId == 'open_free_library' ||
         exists(/databases/$(database)/documents/subjects/$(incoming().subjectId))
       );
       allow update: if isAdmin() && isValidId(materialId) && isValidStudyMaterial(incoming()) &&

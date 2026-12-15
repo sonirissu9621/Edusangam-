@@ -110,6 +110,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.example.data.PdfAnnotationGeometry
 import com.example.model.AnnotationToolMode
 import com.example.model.HighlightColor
+import com.example.model.NormalizedPoint
 import com.example.model.NormalizedRect
 import com.example.model.PdfHighlightAnnotation
 import com.example.model.StudyMaterial
@@ -173,6 +174,7 @@ fun SecurePdfReaderScreen(
     onSetAnnotationToolMode: (AnnotationToolMode) -> Unit = {},
     onSelectHighlightColor: (HighlightColor) -> Unit = {},
     onAddHighlight: (pageNumber: Int, rect: NormalizedRect, selectedText: String) -> Unit = { _, _, _ -> },
+    onAddPenStroke: (pageNumber: Int, points: List<NormalizedPoint>) -> Unit = { _, _ -> },
     onEraseHighlight: (PdfHighlightAnnotation) -> Unit = {},
     onUpdateHighlight: (PdfHighlightAnnotation, HighlightColor, String) -> Unit = { _, _, _ -> },
     onUndoAnnotation: () -> Unit = {},
@@ -367,6 +369,7 @@ fun SecurePdfReaderScreen(
                         onSetAnnotationToolMode = onSetAnnotationToolMode,
                         onSelectHighlightColor = onSelectHighlightColor,
                         onAddHighlight = onAddHighlight,
+                        onAddPenStroke = onAddPenStroke,
                         onEraseHighlight = onEraseHighlight,
                         onUpdateHighlight = onUpdateHighlight,
                         onUndoAnnotation = onUndoAnnotation,
@@ -402,6 +405,7 @@ private fun ProtectedPdfPageCanvas(
     onSetAnnotationToolMode: (AnnotationToolMode) -> Unit = {},
     onSelectHighlightColor: (HighlightColor) -> Unit = {},
     onAddHighlight: (pageNumber: Int, rect: NormalizedRect, selectedText: String) -> Unit = { _, _, _ -> },
+    onAddPenStroke: (pageNumber: Int, points: List<NormalizedPoint>) -> Unit = { _, _ -> },
     onEraseHighlight: (PdfHighlightAnnotation) -> Unit = {},
     onUpdateHighlight: (PdfHighlightAnnotation, HighlightColor, String) -> Unit = { _, _, _ -> },
     onUndoAnnotation: () -> Unit = {},
@@ -423,6 +427,7 @@ private fun ProtectedPdfPageCanvas(
     var renderedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var renderError by remember { mutableStateOf<String?>(null) }
     var activePreviewRect by remember { mutableStateOf<NormalizedRect?>(null) }
+    var activePenPoints by remember { mutableStateOf<List<NormalizedPoint>>(emptyList()) }
     var showClearAllDialog by remember { mutableStateOf(false) }
     var inspectingAnnotation by remember { mutableStateOf<PdfHighlightAnnotation?>(null) }
     val dateStamp = remember { SimpleDateFormat("dd MMM yyyy HH:mm", Locale.getDefault()).format(Date()) }
@@ -444,6 +449,7 @@ private fun ProtectedPdfPageCanvas(
     val latestToolMode by rememberUpdatedState(activeToolMode)
     val latestIsFullScreen by rememberUpdatedState(isFullScreen)
     val latestOnAddHighlight by rememberUpdatedState(onAddHighlight)
+    val latestOnAddPenStroke by rememberUpdatedState(onAddPenStroke)
     val latestOnEraseHighlight by rememberUpdatedState(onEraseHighlight)
 
     // Bind page-wise Firestore annotation listener whenever PDF or currentPage changes
@@ -599,7 +605,11 @@ private fun ProtectedPdfPageCanvas(
                                                     pageBounds = bounds
                                                 )
                                                 val hit = norm?.let { (nx, ny) ->
-                                                    PdfAnnotationGeometry.hitTestAnnotation(nx, ny, latestAnnotations)
+                                                    PdfAnnotationGeometry.hitTestAnnotation(
+                                                        normalizedX = nx,
+                                                        normalizedY = ny,
+                                                        annotationsOnPage = latestAnnotations.filterNot { it.isPenStroke }
+                                                    )
                                                 }
                                                 if (hit != null) {
                                                     inspectingAnnotation = hit
@@ -686,6 +696,70 @@ private fun ProtectedPdfPageCanvas(
                                             activePreviewRect = null
                                         }
                                     }
+                                } else if (activeToolMode == AnnotationToolMode.PEN && annotationsEnabled) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        val bmp = latestBitmap
+                                        val bounds = if (bmp != null) {
+                                            PdfAnnotationGeometry.computeFittedPageBounds(
+                                                containerWidth = latestPageBoxSize.width.toFloat(),
+                                                containerHeight = latestPageBoxSize.height.toFloat(),
+                                                bitmapWidth = bmp.width,
+                                                bitmapHeight = bmp.height
+                                            )
+                                        } else null
+
+                                        val collected = ArrayList<NormalizedPoint>(64)
+                                        var canceledByMultiTouch = false
+
+                                        fun appendPoint(pos: Offset) {
+                                            if (bounds == null || !bounds.isValid) return
+                                            val norm = PdfAnnotationGeometry.containerPointToNormalized(
+                                                x = pos.x,
+                                                y = pos.y,
+                                                pageBounds = bounds
+                                            ) ?: return
+                                            val pt = NormalizedPoint(norm.first, norm.second)
+                                            val prev = collected.lastOrNull()
+                                            if (prev == null) {
+                                                collected.add(pt)
+                                                activePenPoints = collected.toList()
+                                            } else {
+                                                val dx = pt.x - prev.x
+                                                val dy = pt.y - prev.y
+                                                if (dx * dx + dy * dy >= 0.00000225f) { // >= 0.0015 normalized distance
+                                                    collected.add(pt)
+                                                    activePenPoints = collected.toList()
+                                                }
+                                            }
+                                        }
+
+                                        appendPoint(down.position)
+                                        down.consume()
+
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val pressed = event.changes.filter { it.pressed }
+                                            if (pressed.size >= 2) {
+                                                canceledByMultiTouch = true
+                                                activePenPoints = emptyList()
+                                                break
+                                            }
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                            if (change == null || !change.pressed) {
+                                                if (change != null) appendPoint(change.position)
+                                                break
+                                            }
+                                            appendPoint(change.position)
+                                            change.consume()
+                                        }
+
+                                        val capturedPoints = collected.toList()
+                                        activePenPoints = emptyList()
+                                        if (!canceledByMultiTouch && capturedPoints.size >= 2) {
+                                            latestOnAddPenStroke(latestCurrentPage, capturedPoints)
+                                        }
+                                    }
                                 } else if (activeToolMode == AnnotationToolMode.ERASE && annotationsEnabled) {
                                     awaitEachGesture {
                                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -738,7 +812,7 @@ private fun ProtectedPdfPageCanvas(
                             modifier = Modifier.fillMaxSize()
                         )
 
-                        // Private per-user PDF highlights layer (pixel-locked to fitted page bounds)
+                        // Private per-user PDF highlights & pen strokes layer (pixel-locked to fitted page bounds)
                         if (annotationsEnabled && renderedBitmap != null) {
                             PdfHighlightsCanvas(
                                 annotations = pageAnnotations,
@@ -747,6 +821,7 @@ private fun ProtectedPdfPageCanvas(
                                 previewRect = activePreviewRect,
                                 previewColor = selectedHighlightColor,
                                 isEraserActive = activeToolMode == AnnotationToolMode.ERASE,
+                                activePenPoints = activePenPoints,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }

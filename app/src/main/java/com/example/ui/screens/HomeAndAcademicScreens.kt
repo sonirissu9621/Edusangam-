@@ -151,7 +151,7 @@ fun HomeDashboardScreen(
     onOpenBaFreeLibrary: () -> Unit = {},
     onOpenBaSyllabus: () -> Unit = {},
     onOpenImportantUpdates: () -> Unit = {},
-    onOpenRevisionSeries: () -> Unit = {},
+    onOpenOpenFreeLibrary: () -> Unit = {},
     onOpenAuResults: () -> Unit = {},
     onOpenAppGuide: () -> Unit = {},
     onOpenMyLibrary: () -> Unit,
@@ -163,8 +163,8 @@ fun HomeDashboardScreen(
 ) {
     val gridTiles = listOf(
         HomeGridTileSpec(
-            id = "free_study_material",
-            label = "Free Study Material",
+            id = "free_revision_series",
+            label = "Free Revision Series",
             icon = Icons.AutoMirrored.Filled.MenuBook,
             gradientStart = Color(0xFF22C55E),
             gradientEnd = Color(0xFF0E7A46),
@@ -172,7 +172,7 @@ fun HomeDashboardScreen(
             badgeText = "FREE",
             badgeBg = SuccessContainer,
             badgeFg = SuccessGreen,
-            testTag = "home_grid_free_study_material",
+            testTag = "home_grid_free_revision_series",
             onClick = onOpenBaFreeLibrary
         ),
         HomeGridTileSpec(
@@ -234,17 +234,17 @@ fun HomeDashboardScreen(
             onClick = onOpenImportantUpdates
         ),
         HomeGridTileSpec(
-            id = "revision_series",
-            label = "Revision Series",
-            icon = Icons.Default.AutoAwesome,
-            gradientStart = Color(0xFF4F46E5),
-            gradientEnd = Color(0xFF1E3A8A),
+            id = "free_library",
+            label = "Free Library",
+            icon = Icons.Default.Description,
+            gradientStart = Color(0xFF0EA5E9),
+            gradientEnd = Color(0xFF1D4ED8),
             shadowColor = RoyalBlueDeep,
-            badgeText = "SERIES",
-            badgeBg = GoldContainerLight,
-            badgeFg = GoldDark,
-            testTag = "home_grid_revision_series",
-            onClick = onOpenRevisionSeries
+            badgeText = "FREE",
+            badgeBg = SuccessContainer,
+            badgeFg = SuccessGreen,
+            testTag = "home_grid_free_library",
+            onClick = onOpenOpenFreeLibrary
         ),
         HomeGridTileSpec(
             id = "my_purchases",

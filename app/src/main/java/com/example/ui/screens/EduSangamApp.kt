@@ -397,7 +397,7 @@ private fun GuestExplorerShell(
                     onOpenBaFreeLibrary = onRequestSignIn,
                     onOpenBaSyllabus = { navController.navigate(Routes.BA_SYLLABUS) },
                     onOpenImportantUpdates = { navController.navigate(Routes.IMPORTANT_UPDATES) },
-                    onOpenRevisionSeries = { navController.navigate(Routes.REVISION_SERIES) },
+                    onOpenOpenFreeLibrary = { navController.navigate(Routes.OPEN_FREE_LIBRARY) },
                     onOpenMyPurchases = onRequestSignIn,
                     onOpenAuResults = { navController.navigate(Routes.AU_RESULTS) },
                     onOpenAppGuide = { navController.navigate(Routes.APP_GUIDE) },
@@ -543,16 +543,11 @@ private fun GuestExplorerShell(
                     onBack = { navController.popBackStack() }
                 )
             }
-            composable(Routes.REVISION_SERIES) {
-                RevisionSeriesScreen(
+            composable(Routes.OPEN_FREE_LIBRARY) {
+                StudentOpenFreeLibraryScreen(
                     accessLevel = AccessLevel.GUEST,
-                    years = emptyList(),
-                    subjects = emptyList(),
                     materials = emptyList(),
-                    ownedMaterialIds = emptySet(),
                     onReadPdf = {},
-                    onOpenMaterialDetails = {},
-                    onBrowseAllBaResources = { navController.navigate(Routes.PROGRAMME_BA) },
                     onSignIn = onRequestSignIn,
                     onOpenAdminUpload = onRequestSignIn,
                     onBack = { navController.popBackStack() }
@@ -1026,8 +1021,8 @@ private fun VerifiedMainAppNavigation(
                     accessLevel = accessLevel,
                     userName = profile.fullName,
                     purchases = purchases,
-                    materialsCount = materials.size,
-                    pyqCount = materials.count { it.isPyq || it.isFreeAccess },
+                    materialsCount = materials.count { !it.isOpenFreeLibrary },
+                    pyqCount = materials.count { (it.isPyq || it.isFreeAccess) && !it.isOpenFreeLibrary },
                     unreadNotificationCount = unreadNotificationCount,
                     onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
                     onOpenMyPurchases = { navController.navigate(Routes.MY_PURCHASES) },
@@ -1041,7 +1036,7 @@ private fun VerifiedMainAppNavigation(
                     onOpenBaFreeLibrary = { navController.navigate(Routes.FREE_STUDY_LIBRARY) },
                     onOpenBaSyllabus = { navController.navigate(Routes.BA_SYLLABUS) },
                     onOpenImportantUpdates = { navController.navigate(Routes.IMPORTANT_UPDATES) },
-                    onOpenRevisionSeries = { navController.navigate(Routes.REVISION_SERIES) },
+                    onOpenOpenFreeLibrary = { navController.navigate(Routes.OPEN_FREE_LIBRARY) },
                     onOpenAuResults = { navController.navigate(Routes.AU_RESULTS) },
                     onOpenAppGuide = { navController.navigate(Routes.APP_GUIDE) },
                     onOpenMyLibrary = { navController.navigate(Routes.MY_LIBRARY) },
@@ -1315,6 +1310,9 @@ private fun VerifiedMainAppNavigation(
                     onAddHighlight = { page, rect, text ->
                         pdfAnnotationViewModel.addHighlight(page, rect, text)
                     },
+                    onAddPenStroke = { page, points ->
+                        pdfAnnotationViewModel.addPenStroke(page, points)
+                    },
                     onEraseHighlight = { ann -> pdfAnnotationViewModel.eraseHighlight(ann) },
                     onUpdateHighlight = { ann, color, note ->
                         pdfAnnotationViewModel.updateHighlightDetails(ann, color, note)
@@ -1389,6 +1387,9 @@ private fun VerifiedMainAppNavigation(
                     onSelectHighlightColor = { color -> pdfAnnotationViewModel.selectColor(color) },
                     onAddHighlight = { page, rect, text ->
                         pdfAnnotationViewModel.addHighlight(page, rect, text)
+                    },
+                    onAddPenStroke = { page, points ->
+                        pdfAnnotationViewModel.addPenStroke(page, points)
                     },
                     onEraseHighlight = { ann -> pdfAnnotationViewModel.eraseHighlight(ann) },
                     onUpdateHighlight = { ann, color, note ->
@@ -1545,17 +1546,12 @@ private fun VerifiedMainAppNavigation(
                 )
             }
 
-            // 22F. BA Revision Series
-            composable(Routes.REVISION_SERIES) {
-                RevisionSeriesScreen(
+            // 22F. Flat Searchable Free Library (Cloudflare R2)
+            composable(Routes.OPEN_FREE_LIBRARY) {
+                StudentOpenFreeLibraryScreen(
                     accessLevel = accessLevel,
-                    years = years,
-                    subjects = subjects,
                     materials = materials,
-                    ownedMaterialIds = ownedMaterialIds,
                     onReadPdf = { mat -> navController.navigate(Routes.pdfReader(mat.id)) },
-                    onOpenMaterialDetails = { mat -> navController.navigate(Routes.pdfDetails(mat.id)) },
-                    onBrowseAllBaResources = { navController.navigate(Routes.PROGRAMME_BA) },
                     onSignIn = {},
                     onOpenAdminUpload = { navController.navigate(Routes.SUPER_ADMIN_DASHBOARD) },
                     onBack = { navController.popBackStack() }

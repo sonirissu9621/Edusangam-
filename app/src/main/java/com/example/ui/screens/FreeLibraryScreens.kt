@@ -124,7 +124,7 @@ fun BaFreeLibraryEntryCard(
             ) {
                 Icon(
                     imageVector = Icons.Default.MenuBook,
-                    contentDescription = "Free Study Material Library",
+                    contentDescription = "Free Revision Series",
                     tint = PureWhite,
                     modifier = Modifier.size(26.dp)
                 )
@@ -150,7 +150,7 @@ fun BaFreeLibraryEntryCard(
                     )
                 }
                 Text(
-                    text = "Free Study Material Library",
+                    text = "Free Revision Series",
                     style = MaterialTheme.typography.titleMedium,
                     color = PureWhite,
                     fontWeight = FontWeight.Bold
@@ -167,7 +167,7 @@ fun BaFreeLibraryEntryCard(
             }
             Icon(
                 imageVector = Icons.Default.ChevronRight,
-                contentDescription = "Open Free Study Material Library",
+                contentDescription = "Open Free Revision Series",
                 tint = PureWhite
             )
         }
@@ -196,7 +196,7 @@ fun FreeStudyMaterialLibraryScreen(
     Scaffold(
         topBar = {
             EduTopAppBar(
-                title = "Free Study Material Library",
+                title = "Free Revision Series",
                 subtitle = "EDUSANGAM • BA – All Semesters",
                 onBack = onBack
             )
@@ -245,7 +245,7 @@ fun FreeStudyMaterialLibraryScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "The Free Study Material Library (BA – All Semesters) is available exclusively to Bachelor of Arts (BA) students. Your existing B.Sc. and purchased study materials remain unchanged.",
+                            text = "The Free Revision Series (BA – All Semesters) is available exclusively to Bachelor of Arts (BA) students. Your existing B.Sc. and purchased study materials remain unchanged.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = SlateTextSecondary
                         )
@@ -328,7 +328,7 @@ fun FreeStudyMaterialLibraryScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "EDUSANGAM • FREE STUDY MATERIAL LIBRARY",
+                            text = "EDUSANGAM • FREE REVISION SERIES",
                             style = MaterialTheme.typography.labelSmall,
                             letterSpacing = 1.1.sp,
                             color = PureWhite.copy(alpha = 0.85f),
@@ -492,12 +492,12 @@ fun FreeStudyMaterialLibraryScreen(
                         title = if (selectedSemesterId.isNotBlank()) {
                             "No Free PDFs in Selected Semester Yet"
                         } else {
-                            "Free Study Materials Coming Soon"
+                            "Free Revision Series Coming Soon"
                         },
                         description = if (selectedSemesterId.isNotBlank()) {
                             "Tap \"All Semesters\" to browse all BA subjects, or check back as new semester PDFs are added."
                         } else {
-                            "Your BA subject-wise free study materials will appear here as soon as the EduSangam team publishes them."
+                            "Your BA subject-wise free revision series PDFs will appear here as soon as the EduSangam team publishes them."
                         },
                         actionLabel = if (selectedSemesterId.isNotBlank()) "Show All Semesters" else null,
                         onAction = if (selectedSemesterId.isNotBlank()) {
@@ -627,8 +627,8 @@ fun FreeLibrarySubjectMaterialsScreen(
     Scaffold(
         topBar = {
             EduTopAppBar(
-                title = subject?.name ?: "Free Study Materials",
-                subtitle = "BA – All Semesters • Free Library",
+                title = subject?.name ?: "Free Revision Series",
+                subtitle = "BA – All Semesters • Free Revision Series",
                 onBack = onBack
             )
         }
@@ -646,7 +646,7 @@ fun FreeLibrarySubjectMaterialsScreen(
                     icon = if (!isBaEligible) Icons.Default.Lock else Icons.Default.MenuBook,
                     title = if (!isBaEligible) "BA Students Only" else "Subject Not Found",
                     description = if (!isBaEligible) {
-                        "Free Study Material Library is exclusively for BA students."
+                        "Free Revision Series is exclusively for BA students."
                     } else {
                         "This subject may have been disabled or removed."
                     },

@@ -172,6 +172,9 @@ data class StudyMaterial(
         get() = category.equals("REVISION_SERIES", ignoreCase = true) ||
             title.contains("revision", ignoreCase = true) ||
             title.contains("series", ignoreCase = true)
+    val isOpenFreeLibrary: Boolean
+        get() = category.equals(EduSangamConstants.OPEN_FREE_LIBRARY_CATEGORY, ignoreCase = true) ||
+            subjectId.equals(EduSangamConstants.OPEN_FREE_LIBRARY_SUBJECT_ID, ignoreCase = true)
     val isFreeAccess: Boolean get() = isFree || priceInr <= 0L
 }
 
@@ -418,6 +421,8 @@ object EduSangamConstants {
     const val SUPPORT_CONFIG_DOC_ID = "support_contact"
     const val ADMIN_PRESENCE_DOC_ID = "admin_presence"
     const val GENERAL_PYQ_SUBJECT_ID = "general_pyq"
+    const val OPEN_FREE_LIBRARY_SUBJECT_ID = "open_free_library"
+    const val OPEN_FREE_LIBRARY_CATEGORY = "OPEN_FREE_LIBRARY"
     const val DEFAULT_PAYMENT_WORKER_BASE_URL = "https://edusangam-payment.rishabhsoni962.workers.dev"
     const val DEFAULT_CASHFREE_ENVIRONMENT = "PRODUCTION"
     const val COMING_SOON_TEXT = "Coming Soon – We're working hard to bring this programme to EDUSANGAM."
@@ -425,4 +430,38 @@ object EduSangamConstants {
     const val SINGLE_SESSION_POLICY_TEXT =
         "Single Active Session Security: You can stay signed in on one device at a time. Signing in on a new device automatically signs out your previous device while keeping all purchased PDFs intact."
     const val DEVICE_MISMATCH_TEXT = "This account is already registered on another device. Only one device is allowed per account."
+}
+
+/**
+ * Validates and normalizes 10-digit Indian mobile numbers for new student registrations.
+ * Accepts optional +91 / 91 / leading 0 / spaces / hyphens and validates strictly against `^[6-9][0-9]{9}$`.
+ */
+object IndianMobileValidator {
+    private val INDIAN_MOBILE_REGEX = Regex("^[6-9][0-9]{9}$")
+
+    fun normalizeTenDigit(raw: String): String {
+        val digitsOnly = raw.filter { it.isDigit() }
+        return when {
+            digitsOnly.length == 12 && digitsOnly.startsWith("91") -> digitsOnly.substring(2)
+            digitsOnly.length == 11 && digitsOnly.startsWith("0") -> digitsOnly.substring(1)
+            else -> digitsOnly
+        }
+    }
+
+    fun isValid(raw: String): Boolean {
+        val normalized = normalizeTenDigit(raw)
+        return INDIAN_MOBILE_REGEX.matches(normalized)
+    }
+
+    fun validationErrorOrNull(raw: String): String? {
+        if (raw.isBlank()) return "Mobile number is required to complete registration."
+        val normalized = normalizeTenDigit(raw)
+        if (normalized.length != 10) {
+            return "Please enter a valid 10-digit Indian mobile number."
+        }
+        if (!INDIAN_MOBILE_REGEX.matches(normalized)) {
+            return "Indian mobile numbers must start with 6, 7, 8, or 9."
+        }
+        return null
+    }
 }

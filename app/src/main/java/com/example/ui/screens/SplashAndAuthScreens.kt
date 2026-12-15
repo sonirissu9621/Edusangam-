@@ -23,7 +23,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.input.KeyboardType
+import com.example.model.IndianMobileValidator
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Login
@@ -533,10 +536,33 @@ fun RegistrationScreen(
                                 .fillMaxWidth()
                                 .testTag("registration_name_input")
                         )
+                        val phoneValidationError = remember(phone) {
+                            if (phone.isEmpty()) null else IndianMobileValidator.validationErrorOrNull(phone)
+                        }
+                        val isPhoneValid = remember(phone) { IndianMobileValidator.isValid(phone) }
                         OutlinedTextField(
                             value = phone,
-                            onValueChange = { phone = it },
-                            label = { Text("Mobile Number (Optional)") },
+                            onValueChange = { input ->
+                                val digits = input.filter { it.isDigit() }
+                                phone = if (digits.length > 10) {
+                                    IndianMobileValidator.normalizeTenDigit(digits).take(10)
+                                } else {
+                                    digits
+                                }
+                                if (localAuthError != null) localAuthError = null
+                            },
+                            label = { Text("Mobile Number *") },
+                            placeholder = { Text("10-digit Indian mobile number") },
+                            prefix = { Text("+91 ", fontWeight = FontWeight.SemiBold) },
+                            isError = phoneValidationError != null,
+                            supportingText = {
+                                Text(
+                                    text = phoneValidationError
+                                        ?: "Required • Enter your 10-digit Indian mobile number (no OTP needed)",
+                                    color = if (phoneValidationError != null) ErrorCrimson else SlateTextSecondary
+                                )
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -588,10 +614,19 @@ fun RegistrationScreen(
                         }
                         Button(
                             onClick = {
-                                localAuthError = null
-                                onCompleteRegistration(fullName, phone, selectedProgramme)
+                                val err = IndianMobileValidator.validationErrorOrNull(phone)
+                                if (err != null) {
+                                    localAuthError = err
+                                } else {
+                                    localAuthError = null
+                                    onCompleteRegistration(
+                                        fullName,
+                                        IndianMobileValidator.normalizeTenDigit(phone),
+                                        selectedProgramme
+                                    )
+                                }
                             },
-                            enabled = !isSubmitting && fullName.trim().isNotBlank(),
+                            enabled = !isSubmitting && fullName.trim().isNotBlank() && isPhoneValid,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 52.dp)

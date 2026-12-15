@@ -221,7 +221,7 @@ class PdfAnnotationEngineTest {
         assertFalse(createMap.containsKey("selectedText")) // blank optional text omitted cleanly
         assertEquals(
             setOf(
-                "userId", "pdfId", "pageNumber", "color",
+                "userId", "pdfId", "pageNumber", "color", "kind",
                 "left", "top", "right", "bottom",
                 "clientHash", "createdAt", "updatedAt"
             ),
@@ -235,7 +235,7 @@ class PdfAnnotationEngineTest {
         // Update map MUST ONLY contain allowlisted mutable keys (never userId/pdfId/pageNumber/createdAt)
         val updateMap = PdfAnnotationRepository.buildUpdatePayload(withText)
         assertEquals(
-            setOf("color", "left", "top", "right", "bottom", "selectedText", "clientHash", "updatedAt"),
+            setOf("color", "kind", "left", "top", "right", "bottom", "selectedText", "clientHash", "updatedAt"),
             updateMap.keys
         )
         assertFalse(updateMap.containsKey("createdAt"))

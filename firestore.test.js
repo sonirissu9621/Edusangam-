@@ -1571,6 +1571,166 @@ test("14. BA Free Study Material Library: BA-only read access, disabled hiding, 
   await assertSucceeds(adminDb.collection("free_library_materials").doc("fl_mat_econ_u2").delete());
 });
 
+// =========================================================================
+// TEST 15: PDF PEN STROKES (kind='PEN', strokePath, owner-only privacy)
+// =========================================================================
+test("15. PDF pen annotations persist strokePath under owner UID and enforce strict schema & isolation", async () => {
+  const studentADb = studentContext(STUDENT_A_UID, "studenta@example.com").firestore();
+  const studentBDb = studentContext(STUDENT_B_UID, "studentb@example.com").firestore();
+  const adminDb = adminContext().firestore();
+
+  const pdfId = "mat_ba_econ_pen_01";
+  const penId = "ann_pen_stroke_01";
+  const created = pastDate(5000);
+  const updated = pastDate(2000);
+
+  const validPenStroke = {
+    userId: STUDENT_A_UID,
+    pdfId,
+    pageNumber: 2,
+    color: "BLUE",
+    kind: "PEN",
+    strokePath: "0.1200,0.4500;0.3400,0.4520;0.6800,0.4510",
+    left: 0.12,
+    top: 0.445,
+    right: 0.68,
+    bottom: 0.457,
+    clientHash: "pen_p2_120_445_680_457_BLUE_3",
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  const studentAItems = studentADb
+    .collection("users")
+    .doc(STUDENT_A_UID)
+    .collection("pdf_annotations")
+    .doc(pdfId)
+    .collection("items");
+
+  // 1) Owner CAN create, read, update, and erase own pen stroke
+  await assertSucceeds(studentAItems.doc(penId).set(validPenStroke));
+  await assertSucceeds(studentAItems.doc(penId).get());
+  await assertSucceeds(
+    studentAItems.doc(penId).update({
+      color: "PINK",
+      kind: "PEN",
+      strokePath: "0.1200,0.4500;0.4000,0.4550;0.7200,0.4510",
+      right: 0.72,
+      clientHash: "pen_p2_120_445_720_457_PINK_3",
+      updatedAt: updated,
+    })
+  );
+
+  // 2) Invalid kind enum is rejected
+  await assertFails(
+    studentAItems.doc("ann_pen_bad_kind").set({
+      ...validPenStroke,
+      kind: "ERASER",
+    })
+  );
+
+  // 3) Overly huge strokePath (>8000 chars) is rejected
+  await assertFails(
+    studentAItems.doc("ann_pen_huge_path").set({
+      ...validPenStroke,
+      strokePath: "0.1,0.1;".repeat(1200),
+    })
+  );
+
+  // 4) Student B and Super Admin CANNOT read or delete Student A's pen strokes
+  const studentBView = studentBDb
+    .collection("users")
+    .doc(STUDENT_A_UID)
+    .collection("pdf_annotations")
+    .doc(pdfId)
+    .collection("items");
+  const adminView = adminDb
+    .collection("users")
+    .doc(STUDENT_A_UID)
+    .collection("pdf_annotations")
+    .doc(pdfId)
+    .collection("items");
+  await assertFails(studentBView.doc(penId).get());
+  await assertFails(studentBView.doc(penId).delete());
+  await assertFails(adminView.doc(penId).get());
+  await assertFails(adminView.doc(penId).delete());
+
+  // 5) Owner CAN erase (delete) their own pen stroke
+  await assertSucceeds(studentAItems.doc(penId).delete());
+});
+
+// =========================================================================
+// TEST 16: FLAT SEARCHABLE FREE LIBRARY (subjectId='open_free_library')
+// =========================================================================
+test("16. Flat Free Library allows Super Admin CRUD without subject hierarchy and student read-only access", async () => {
+  const adminDb = adminContext().firestore();
+  const studentDb = studentContext(STUDENT_A_UID, "studenta@example.com").firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  const created = pastDate(5000);
+  const updated = pastDate(2000);
+  const materialId = "open_free_const_india_01";
+
+  const validOpenFreeMaterial = {
+    universityId: "uoa",
+    programmeId: "ba",
+    academicYearId: "ba_y1",
+    semesterId: "ba_y1_s1",
+    subjectId: "open_free_library",
+    productId: materialId,
+    category: "OPEN_FREE_LIBRARY",
+    storagePath: `r2://edusangam-pdfs/pdfs/${materialId}.pdf`,
+    title: "Constitution of India Quick Guide",
+    description: "",
+    priceInr: 0,
+    materialType: "NOTES",
+    isFree: true,
+    examYear: "",
+    pageCount: 18,
+    fileSizeBytes: 512000,
+    chunkCount: 1,
+    sha256Checksum: "abcdef0123456789abcdef0123456789",
+    published: true,
+    uploadedBy: ADMIN_UID,
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  // 1) Student CANNOT create flat Free Library materials
+  await assertFails(
+    studentDb.collection("study_materials").doc(materialId).set(validOpenFreeMaterial)
+  );
+
+  // 2) Super Admin CAN create flat Free Library material without creating any subject doc
+  await assertSucceeds(
+    adminDb.collection("study_materials").doc(materialId).set(validOpenFreeMaterial)
+  );
+
+  // 3) Signed-in student CAN read published flat Free Library material; unauthenticated CANNOT
+  await assertSucceeds(studentDb.collection("study_materials").doc(materialId).get());
+  await assertFails(unauthDb.collection("study_materials").doc(materialId).get());
+
+  // 4) Super Admin CAN rename PDF title; student CANNOT update or delete
+  await assertSucceeds(
+    adminDb.collection("study_materials").doc(materialId).update({
+      title: "Indian Constitution Handbook (Updated)",
+      updatedAt: updated,
+    })
+  );
+  await assertFails(
+    studentDb.collection("study_materials").doc(materialId).update({
+      title: "Tampered Title",
+      updatedAt: updated,
+    })
+  );
+  await assertFails(studentDb.collection("study_materials").doc(materialId).delete());
+
+  // 5) Super Admin CAN delete flat Free Library material
+  await assertSucceeds(adminDb.collection("study_materials").doc(materialId).delete());
+});
+
+
+
 
 
 

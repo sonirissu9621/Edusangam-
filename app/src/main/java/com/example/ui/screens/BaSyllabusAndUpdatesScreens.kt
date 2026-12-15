@@ -137,7 +137,7 @@ object BaAcademicFilterHelper {
         val cleanQuery = query.trim()
         return materials.filter { mat ->
             val isBa = mat.programmeId == EduSangamConstants.PROG_BA_ID
-            val isSyl = mat.isSyllabus
+            val isSyl = mat.isSyllabus && !mat.isOpenFreeLibrary
             val yearOk = selectedYearId == null || mat.academicYearId == selectedYearId
             val semOk = selectedSemesterId == null || mat.semesterId == selectedSemesterId
             val subOk = selectedSubjectId == null || mat.subjectId == selectedSubjectId
